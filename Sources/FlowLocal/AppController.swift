@@ -49,7 +49,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
         item.menu = menu
         key.onPress = { [weak self] in self?.pressed() }
         key.onRelease = { [weak self] in self?.coordinator.release() }
-        key.onLostRelease = { [weak self] in self?.coordinator.interrupt() }
         coordinator.onEvent = { [weak self] event in self?.render(event) }
         chooseShortcut(shortcut)
         observeInterruptions()
@@ -243,7 +242,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
         }
 
         let title = ready ? "Hold \(shortcut.label) to dictate" : "Set up dictation to get started"
-        _ = add(busy ? "Dictating…" : title)
+        if coordinator.isHolding {
+            _ = add("Stop Listening", #selector(stopListening))
+        } else {
+            _ = add(busy ? "Finishing…" : title)
+        }
         if !accessibility { _ = add("Copy only · Allow Accessibility to paste") }
         if !coordinator.uninserted.isEmpty {
             menu.addItem(.separator())
@@ -259,6 +262,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
         menu.addItem(.separator())
         _ = add("Settings…", #selector(showSettings), key: ",")
         _ = add("Quit Flow Local", #selector(quit), key: "q")
+    }
+
+    @objc private func stopListening() {
+        guard coordinator.isHolding else { return }
+        key.reset()
+        coordinator.interrupt()
     }
 
     @objc private func copyResult(_ sender: NSMenuItem) {

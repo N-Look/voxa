@@ -42,14 +42,6 @@ enum Shortcut: String, CaseIterable, Identifiable {
         default: 0
         }
     }
-
-    var modifierFlags: CGEventFlags {
-        switch self {
-        case .controlShiftSpace, .controlShiftD: [.maskControl, .maskShift]
-        case .controlOptionSpace, .controlOptionD: [.maskControl, .maskAlternate]
-        default: []
-        }
-    }
 }
 
 /// Register just the configured chord. No event tap or general key monitor.
@@ -60,11 +52,9 @@ final class HoldShortcut {
     private var hotKey: EventHotKeyRef?
     private var token: UInt32 = 0
     private var selected: Shortcut?
-    private var watchdog: Task<Void, Never>?
     private var held = false
     var onPress: () -> Void = {}
     var onRelease: () -> Void = {}
-    var onLostRelease: () -> Void = {}
 
     init() {
         var events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
@@ -105,8 +95,6 @@ final class HoldShortcut {
     }
 
     func reset() {
-        watchdog?.cancel()
-        watchdog = nil
         held = false
     }
 
@@ -119,43 +107,11 @@ final class HoldShortcut {
         selected = nil
     }
 
-    private func handle(down: Bool) {
-        guard down != held, let selected else { return }
-        if !down {
-            reset()
-            onRelease()
-            return
-        }
-        held = true
-        // Carbon normally delivers key-up. If the device goes away or the event
-        // is lost, stop without inserting. Only query this registered key.
-        let code = CGKeyCode(selected.key)
-        let modifiers = selected.modifierFlags
-        let downAtPress = CGEventSource.keyState(.combinedSessionState, key: code)
-        watchdog = Task { [weak self] in
-            var misses = 0
-            var sawKey = downAtPress
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
-                guard let self, self.held else { return }
-                let down = CGEventSource.keyState(.combinedSessionState, key: code)
-                sawKey = sawKey || down
-                // Some configurations expose only the modifier state. Don't
-                // mistake a hidden Space or D for a lost release on every hold.
-                let modifiersOnly = !sawKey && !modifiers.isEmpty
-                    && CGEventSource.flagsState(.combinedSessionState).contains(modifiers)
-                if down || modifiersOnly {
-                    misses = 0
-                } else {
-                    misses += 1
-                    if misses >= 2 {
-                        self.reset()
-                        self.onLostRelease()
-                        return
-                    }
-                }
-            }
-        }
-        onPress()
+    /// Registered hotkeys arrive as their own press and release events. The
+    /// physical key bitmap can read "up" for the entire hold of a consumed key.
+    func handle(down: Bool) {
+        guard down != held else { return }
+        held = down
+        if down { onPress() } else { onRelease() }
     }
 }

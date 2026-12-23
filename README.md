@@ -14,7 +14,7 @@ You can select a different shortcut in Settings, including F5, F6 or F13. Depend
 ## If text does not appear
 
 - A changed selection, missing access, secure field or unsupported editor can prevent direct insertion. Open the waveform menu to copy the take by time, then paste it yourself. If insertion could not be confirmed, check the field first to avoid duplicating text.
-- A disconnection, sleep, screen lock or missing key release stops the recording. Available text from interrupted holds is kept for manual copy. Nothing is retried automatically.
+- A microphone disconnection, sleep or screen lock stops the recording. If a keyboard disconnects and macOS misses the release, choose **Stop Listening** in the waveform menu. Available text from interrupted holds is kept for manual copy. Nothing is retried automatically.
 - If the shortcut is already registered by another application, choose another in Settings.
 - Quit and reopen after a permission change if macOS requests it. A local rebuild can change the app's signature. If access stops working, re-enable the rebuilt copy in Privacy & Security.
 - If local English recognition is unavailable, check the Mac's installed English language support and choose **Retry**. The app has no model downloader or cloud fallback.
