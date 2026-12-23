@@ -42,18 +42,7 @@ final class PreviewPanel {
 
     func update(text: String, settled: String) {
         guard !meter.isHidden else { return }
-        // Trim in chunks so appending a word doesn't rewrap the entire preview.
-        // Only shape a small suffix, starting on a complete character boundary.
-        let bytes = text.utf8
-        let skip = max(0, bytes.count / 512 - 1) * 512
-        var start = bytes.index(bytes.startIndex, offsetBy: skip)
-        while start > bytes.startIndex && String.Index(start, within: text) == nil {
-            bytes.formIndex(before: &start)
-        }
-        let tail = String(text[start...])
-        let live = tail.utf8.suffix(max(0, bytes.count - settled.utf8.count))
-        let provisional = String(decoding: live, as: UTF8.self).utf16.count
-        transcript.render(tail, provisional: provisional, width: width)
+        transcript.update(text: text, settled: settled, width: width)
         place()
     }
 
@@ -99,7 +88,7 @@ private final class PassivePanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-private class Surface: NSView {
+class Surface: NSView {
     override var isFlipped: Bool { true }
 
     init(size: NSSize, radius: CGFloat) {
@@ -174,7 +163,7 @@ private final class MicrophoneView: Surface {
 
 /// Use the same TextKit layout for measuring and drawing. Clipping by line
 /// fragments preserves word wrapping, long unbroken names and composed characters.
-private final class TranscriptView: Surface {
+final class TranscriptView: Surface {
     private let storage = NSTextStorage()
     private let layout = NSLayoutManager()
     private let container = NSTextContainer()
@@ -193,6 +182,21 @@ private final class TranscriptView: Surface {
         glyphs = NSRange()
         storage.setAttributedString(NSAttributedString())
         setAccessibilityValue(nil)
+    }
+
+    func update(text: String, settled: String, width: CGFloat) {
+        // Trim in chunks so appending a word doesn't rewrap the entire preview.
+        // Only shape a small suffix, starting on a complete character boundary.
+        let bytes = text.utf8
+        let skip = max(0, bytes.count / 512 - 1) * 512
+        var start = bytes.index(bytes.startIndex, offsetBy: skip)
+        while start > bytes.startIndex && String.Index(start, within: text) == nil {
+            bytes.formIndex(before: &start)
+        }
+        let tail = String(text[start...])
+        let live = tail.utf8.suffix(max(0, bytes.count - settled.utf8.count))
+        let provisional = String(decoding: live, as: UTF8.self).utf16.count
+        render(tail, provisional: provisional, width: width)
     }
 
     func render(_ text: String, provisional: Int, width: CGFloat, notice: Bool = false) {
