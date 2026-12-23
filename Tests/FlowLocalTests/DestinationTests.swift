@@ -1,0 +1,83 @@
+import XCTest
+@testable import FlowLocal
+
+final class DestinationTests: XCTestCase {
+    func testFieldAllowlistRejectsSecureAndUnknownControls() {
+        XCTAssertTrue(Destination.accepts(role: "AXTextArea", subrole: nil))
+        XCTAssertTrue(Destination.accepts(role: "AXTextField", subrole: "AXSearchField" as CFString))
+        XCTAssertFalse(Destination.accepts(role: "AXTextField", subrole: "AXSecureTextField" as CFString))
+        XCTAssertFalse(Destination.accepts(role: "AXTextArea", subrole: "CustomControl" as CFString))
+        XCTAssertFalse(Destination.accepts(role: "AXStaticText", subrole: nil))
+    }
+
+    func testSpacingAcrossHoldsAndWhileCorrecting() {
+        XCTAssertEqual(InsertionPoint.spaced("  hello ", left: nil, right: nil), "hello")
+        XCTAssertEqual(InsertionPoint.spaced("again", left: "o", right: nil), " again")
+        XCTAssertEqual(InsertionPoint.spaced("Thursday", left: " ", right: " "), "Thursday")
+        XCTAssertEqual(InsertionPoint.spaced("Thursday", left: "o", right: "a"), " Thursday ")
+        XCTAssertEqual(InsertionPoint.spaced("Hello", left: "\n", right: "w"), "Hello ")
+        XCTAssertNil(InsertionPoint.spaced(" \n ", left: "a", right: "b"))
+    }
+
+    func testSpacingRespectsPunctuation() {
+        XCTAssertEqual(InsertionPoint.spaced(", then", left: "e", right: "."), ", then")
+        XCTAssertEqual(InsertionPoint.spaced("yes", left: "(", right: ")"), "yes")
+        XCTAssertEqual(InsertionPoint.spaced("it’s", left: ",", right: "a"), " it’s ")
+        XCTAssertEqual(InsertionPoint.spaced("s", left: "'", right: " "), "s")
+        XCTAssertEqual(InsertionPoint.spaced("10", left: "$", right: "%"), "10")
+    }
+
+    func testRejectsInvalidOrOverflowingRanges() {
+        for range in [
+            NSRange(location: NSNotFound, length: 0),
+            NSRange(location: -1, length: 1),
+            NSRange(location: 1, length: -1),
+            NSRange(location: 1, length: Int.max),
+            NSRange(location: 3, length: 2)
+        ] {
+            XCTAssertNil(InsertionPoint(range: range, documentLength: 4))
+        }
+    }
+
+    func testReplacementTracksCaretInUTF16() throws {
+        let before = try XCTUnwrap(InsertionPoint(
+            range: NSRange(location: 2, length: 4), documentLength: 10
+        ))
+        XCTAssertNil(before.afterInserting(""))
+        let after = try XCTUnwrap(before.afterInserting("🍏!"))
+        XCTAssertEqual(after.range, NSRange(location: 5, length: 0))
+        XCTAssertEqual(after.documentLength, 9)
+    }
+
+    func testRebaseFollowsOnlySuccessfulInsertionsAtTheSameTarget() throws {
+        let start = try XCTUnwrap(InsertionPoint(
+            range: NSRange(location: 2, length: 0), documentLength: 3
+        ))
+        let end = try XCTUnwrap(start.afterInserting(" yes"))
+        var pending = start
+        pending.rebase(sameField: false, from: start, to: end)
+        XCTAssertEqual(pending, start)
+        pending.rebase(sameField: true, from: start, to: nil)
+        XCTAssertEqual(pending, start)
+        pending.rebase(sameField: true, from: start, to: end)
+        XCTAssertEqual(pending, end)
+        pending.rebase(sameField: true, from: start, to: end)
+        XCTAssertEqual(pending, end)
+    }
+
+    func testRebaseDoesNotFollowManualCursorMovesOrDocumentChanges() throws {
+        let start = try XCTUnwrap(InsertionPoint(
+            range: NSRange(location: 2, length: 0), documentLength: 3
+        ))
+        let end = try XCTUnwrap(start.afterInserting(" yes"))
+        for original in [
+            InsertionPoint(range: NSRange(location: 1, length: 0), documentLength: 3),
+            InsertionPoint(range: NSRange(location: 2, length: 1), documentLength: 3),
+            InsertionPoint(range: NSRange(location: 2, length: 0), documentLength: 4)
+        ] {
+            var pending = try XCTUnwrap(original)
+            pending.rebase(sameField: true, from: start, to: end)
+            XCTAssertEqual(pending, original)
+        }
+    }
+}
