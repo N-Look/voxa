@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key><string>Flow Local</string>
+    <key>CFBundleName</key><string>Flow Local</string>
+    <key>CFBundleExecutable</key><string>FlowLocal</string>
+    <key>CFBundleIdentifier</key><string>local.flowclone.FlowLocal</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Flow Local uses the microphone while you hold the dictation shortcut. Speech is processed on this Mac.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Flow Local needs permission to use the older on-device English recognizer. Audio stays on this Mac.</string>
+</dict>
+</plist>

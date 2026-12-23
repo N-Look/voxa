@@ -1,0 +1,26 @@
+APP := build/Flow Local.app
+SIGN_IDENTITY ?= -
+.PHONY: app run test speech-test
+
+app: build/AppIcon.icns
+	swift build -c release
+	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
+	install -m 755 .build/release/FlowLocal "$(APP)/Contents/MacOS/FlowLocal"
+	cp Packaging/Info.plist "$(APP)/Contents/"
+	cp build/AppIcon.icns "$(APP)/Contents/Resources/"
+	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" --entitlements Packaging/FlowLocal.entitlements "$(APP)"
+	codesign --verify --strict "$(APP)"
+
+build/AppIcon.icns: Packaging/Icon.swift
+	mkdir -p build/AppIcon.iconset
+	swift Packaging/Icon.swift build/AppIcon.iconset
+	iconutil -c icns build/AppIcon.iconset -o $@
+
+run: app
+	open "$(APP)"
+
+test:
+	swift test
+
+speech-test:
+	FLOW_LOCAL_SPEECH_TEST=1 swift test --filter SpeechFixtureTests
