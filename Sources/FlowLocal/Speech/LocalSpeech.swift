@@ -1,0 +1,274 @@
+import AVFoundation
+import Foundation
+import Speech
+
+enum SpeechEngine: String, Sendable {
+    case analyzer, legacy
+}
+
+enum SpeechFailure: LocalizedError {
+    case unavailable, microphone, audio, overrun, interrupted, timeout
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: "On-device English recognition is unavailable."
+        case .microphone: "Check microphone access and the selected input device."
+        case .audio: "The microphone or audio format changed."
+        case .overrun: "Dictation fell behind. Check the available text."
+        case .interrupted: "Local speech recognition stopped unexpectedly."
+        case .timeout: "Recognition timed out. Check the available text."
+        }
+    }
+}
+
+/// A single press and release. Capture, callbacks and completion are all
+/// serialized on the main actor. The analyzer consumes the audio independently.
+@MainActor
+final class LocalSpeech {
+    private static let english = Locale(identifier: "en_CA")
+    private enum Phase { case idle, starting, listening, finishing, closed }
+
+    private let engine: SpeechEngine
+    private let feed = AudioFeed()
+    private var phase = Phase.idle
+    private var mic: AVAudioEngine?
+    private var routeObserver: NSObjectProtocol?
+    private var analyzer: SpeechAnalyzer?
+    private var recognizer: SFSpeechRecognizer?
+    private var recognition: SFSpeechRecognitionTask?
+    private var reader: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
+    private var pendingStop: CheckedContinuation<String, Error>?
+    private var onText: ((String) -> Void)?
+    private var onLevel: ((Float) -> Void)?
+    private var onFailure: ((String) -> Void)?
+    private(set) var settledText = ""
+
+    init(engine: SpeechEngine) {
+        self.engine = engine
+    }
+
+    /// On some systems AssetInventory reports "supported" even when shared
+    /// English assets can already transcribe. Probe preparation without ever
+    /// requesting an installation, reserving a locale or accessing the mic.
+    static func availableEngine() async -> SpeechEngine? {
+        if let (module, format) = await installedModule() {
+            let probe = SpeechAnalyzer(modules: [module])
+            do {
+                try await probe.prepareToAnalyze(in: format)
+                await probe.cancelAndFinishNow()
+                return .analyzer
+            } catch {
+                await probe.cancelAndFinishNow()
+            }
+        }
+        return SFSpeechRecognizer(locale: english)?.supportsOnDeviceRecognition == true ? .legacy : nil
+    }
+
+    private static func installedModule() async -> (SpeechTranscriber, AVAudioFormat)? {
+        guard SpeechTranscriber.isAvailable,
+              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: english),
+              await SpeechTranscriber.installedLocales.contains(locale) else { return nil }
+        let module = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
+            return nil
+        }
+        return (module, format)
+    }
+
+    func start(
+        onText: @escaping (String) -> Void,
+        onLevel: @escaping (Float) -> Void,
+        onFailure: @escaping (String) -> Void
+    ) async throws {
+        guard phase == .idle else { throw CancellationError() }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { throw SpeechFailure.microphone }
+        self.onText = onText
+        self.onLevel = onLevel
+        self.onFailure = onFailure
+        phase = .starting
+        do {
+            let audio = AVAudioEngine()
+            let input = audio.inputNode
+            let format = input.outputFormat(forBus: 0)
+            guard format.channelCount > 0, format.sampleRate > 0 else { throw SpeechFailure.microphone }
+            try await prepare(source: format)
+            try Task.checkCancellation()
+            guard phase == .starting else { throw CancellationError() }
+            guard format == input.outputFormat(forBus: 0) else { throw SpeechFailure.audio }
+            mic = audio
+            input.installTap(onBus: 0, bufferSize: 1024, format: nil, block: feed.tap())
+            routeObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange, object: audio, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    guard self?.phase == .listening else { return }
+                    self?.fail(SpeechFailure.audio)
+                }
+            }
+            audio.prepare()
+            try audio.start()
+            phase = .listening
+        } catch {
+            cancel()
+            throw error
+        }
+    }
+
+    private func prepare(source: AVAudioFormat) async throws {
+        let meter: @MainActor @Sendable (Float) -> Void = { [weak self] level in
+            guard self?.phase == .listening else { return }
+            self?.onLevel?(level)
+        }
+        switch engine {
+        case .analyzer:
+            guard let (module, target) = await Self.installedModule() else { throw SpeechFailure.unavailable }
+            guard phase == .starting else { throw CancellationError() }
+            let inputs = try feed.inputs(from: source, to: target, level: meter)
+            let session = SpeechAnalyzer(modules: [module], options: .init(priority: .userInitiated, modelRetention: .lingering))
+            analyzer = session
+            try await session.start(inputSequence: inputs)
+            guard phase == .starting else { throw CancellationError() }
+            reader = Task { [weak self] in
+                do {
+                    for try await result in module.results {
+                        guard let self, self.phase != .closed else { return }
+                        // Each result replaces the current provisional phrase.
+                        // Apple includes the separator in the following phrase.
+                        let text = self.settledText + String(result.text.characters)
+                        if result.isFinal { self.settledText = text }
+                        self.onText?(text)
+                    }
+                    self?.complete()
+                } catch { self?.fail(error) }
+            }
+        case .legacy:
+            guard SFSpeechRecognizer.authorizationStatus() == .authorized,
+                  let local = SFSpeechRecognizer(locale: Self.english),
+                  local.supportsOnDeviceRecognition else { throw SpeechFailure.unavailable }
+            let inputs = try feed.inputs(from: source, to: source, level: meter)
+            let request = SFSpeechAudioBufferRecognitionRequest()
+            request.requiresOnDeviceRecognition = true
+            request.shouldReportPartialResults = true
+            request.taskHint = .dictation
+            recognizer = local
+            recognition = local.recognitionTask(with: request) { [weak self] result, error in
+                Task { @MainActor in
+                    guard let self, self.phase != .closed else { return }
+                    if let result {
+                        let text = result.bestTranscription.formattedString
+                        if result.isFinal { self.settledText = text }
+                        self.onText?(text)
+                        if result.isFinal { self.complete() }
+                    }
+                    if let error { self.fail(error) }
+                }
+            }
+            reader = Task { [weak self] in
+                do {
+                    for try await input in inputs { request.append(input.buffer) }
+                    request.endAudio()
+                } catch { self?.fail(error) }
+            }
+        }
+    }
+
+    func stop() async throws -> String {
+        guard phase == .listening else {
+            if phase == .starting { cancel() }
+            throw CancellationError()
+        }
+        phase = .finishing
+        stopMic()
+        return try await withCheckedThrowingContinuation { continuation in
+            pendingStop = continuation
+            feed.finish()
+            deadline = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                self?.fail(SpeechFailure.timeout)
+            }
+            if let analyzer {
+                Task { [weak self] in
+                    do { try await analyzer.finalizeAndFinishThroughEndOfInput() }
+                    catch { self?.fail(error) }
+                }
+            }
+        }
+    }
+
+    private func stopMic() {
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+        routeObserver = nil
+        mic?.stop()
+        mic?.inputNode.removeTap(onBus: 0)
+        mic = nil
+    }
+
+    private func complete() {
+        guard phase == .finishing else {
+            fail(SpeechFailure.interrupted)
+            return
+        }
+        let text = settledText.trimmingCharacters(in: .whitespacesAndNewlines)
+        close(with: .success(text))
+    }
+
+    private func fail(_ error: Error) {
+        guard phase != .closed else { return }
+        let reason = error as? SpeechFailure ?? .interrupted
+        let notify = phase == .listening ? onFailure : nil
+        close(with: .failure(reason))
+        notify?(reason.localizedDescription)
+    }
+
+    func cancel() {
+        close(with: .failure(CancellationError()))
+    }
+
+    private func close(with result: Result<String, Error>) {
+        guard phase != .closed else { return }
+        phase = .closed
+        stopMic()
+        deadline?.cancel()
+        reader?.cancel()
+        if case .failure = result {
+            feed.cancel()
+            recognition?.cancel()
+            if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
+        }
+        analyzer = nil
+        recognition = nil
+        recognizer = nil
+        onLevel = nil
+        onText = nil
+        onFailure = nil
+        settledText = ""
+        pendingStop?.resume(with: result)
+        pendingStop = nil
+    }
+
+    /// Feed a local test recording through the same bounded stream, resampler,
+    /// partial-result handling and release path, without opening a microphone.
+    static func transcribeFixture(_ file: URL, onText: @escaping (String) -> Void) async throws -> String {
+        guard file.isFileURL else { throw SpeechFailure.audio }
+        let audio = try AVAudioFile(forReading: file)
+        let format = audio.processingFormat
+        let take = LocalSpeech(engine: .analyzer)
+        defer { take.cancel() }
+        take.phase = .starting
+        take.onText = onText
+        try await take.prepare(source: format)
+        take.phase = .listening
+        while audio.framePosition < audio.length {
+            guard take.phase == .listening,
+                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2048) else {
+                throw SpeechFailure.interrupted
+            }
+            try audio.read(into: buffer)
+            guard buffer.frameLength > 0 else { break }
+            take.feed.append(buffer)
+            try await Task.sleep(for: .seconds(Double(buffer.frameLength) / format.sampleRate))
+        }
+        return try await take.stop()
+    }
+}
