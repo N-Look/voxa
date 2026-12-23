@@ -1,0 +1,324 @@
+import AVFoundation
+import AppKit
+import Speech
+import SwiftUI
+
+extension LocalSpeech: SpeechSession {}
+extension Destination: InsertionTarget {}
+
+@main
+@MainActor
+enum FlowLocalMain {
+    static func main() {
+        let app = NSApplication.shared
+        let controller = AppController()
+        app.setActivationPolicy(.accessory)
+        app.delegate = controller
+        withExtendedLifetime(controller) { app.run() }
+    }
+}
+
+@MainActor
+final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObject {
+    private let coordinator = HoldCoordinator<Destination>()
+    private let key = HoldShortcut()
+    private let panel = PreviewPanel()
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private var preferences: NSWindow?
+    private var dismiss: Task<Void, Never>?
+    private var inputScreen: NSScreen?
+    private var sleeping = false
+
+    @Published private(set) var engine: SpeechEngine?
+    @Published private(set) var probing = false
+    @Published private(set) var shortcut = Shortcut(rawValue: UserDefaults.standard.string(forKey: "shortcut") ?? "") ?? .controlShiftSpace
+    @Published private(set) var bound = false
+    @Published private(set) var shortcutError: String?
+    @Published private(set) var mic = AVCaptureDevice.authorizationStatus(for: .audio)
+    @Published private(set) var speech = SFSpeechRecognizer.authorizationStatus()
+    @Published private(set) var accessibility = Destination.isTrusted
+    @Published private(set) var busy = false
+
+    var ready: Bool {
+        bound && engine != nil && mic == .authorized && (engine != .legacy || speech == .authorized)
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        key.onPress = { [weak self] in self?.pressed() }
+        key.onRelease = { [weak self] in self?.coordinator.release() }
+        key.onLostRelease = { [weak self] in self?.coordinator.interrupt() }
+        coordinator.onEvent = { [weak self] event in self?.render(event) }
+        chooseShortcut(shortcut)
+        observeInterruptions()
+        checkEngine()
+        if !UserDefaults.standard.bool(forKey: "seenSetup") || mic != .authorized || !bound {
+            showSettings()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings()
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        key.close()
+        sleeping = true
+        coordinator.interrupt()
+        dismiss?.cancel()
+        panel.hide()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
+    }
+
+    func chooseShortcut(_ choice: Shortcut) {
+        if key.bind(choice) {
+            shortcut = choice
+            bound = true
+            shortcutError = nil
+            UserDefaults.standard.set(choice.rawValue, forKey: "shortcut")
+        } else {
+            shortcutError = "Can’t register \(choice.label). Choose another shortcut."
+        }
+        updateIcon()
+    }
+
+    func checkEngine() {
+        guard !probing, !busy else { return }
+        probing = true
+        Task {
+            engine = await LocalSpeech.availableEngine()
+            probing = false
+            refreshPermissions()
+            if !ready { showSettings() }
+        }
+    }
+
+    func refreshPermissions() {
+        let newMic = AVCaptureDevice.authorizationStatus(for: .audio)
+        let newSpeech = SFSpeechRecognizer.authorizationStatus()
+        let newAccess = Destination.isTrusted
+        if newMic != mic { mic = newMic }
+        if newSpeech != speech { speech = newSpeech }
+        if newAccess != accessibility { accessibility = newAccess }
+        updateIcon()
+    }
+
+    func requestMic() {
+        if mic == .notDetermined {
+            Task {
+                _ = await AVCaptureDevice.requestAccess(for: .audio)
+                refreshPermissions()
+            }
+        } else {
+            privacySettings("Microphone")
+        }
+    }
+
+    func requestSpeech() {
+        guard engine == .legacy else { return }
+        if speech == .notDetermined {
+            SFSpeechRecognizer.requestAuthorization { [weak self] _ in
+                Task { @MainActor in self?.refreshPermissions() }
+            }
+        } else {
+            privacySettings("SpeechRecognition")
+        }
+    }
+
+    func requestAccessibility() {
+        Destination.requestAccess()
+        privacySettings("Accessibility")
+    }
+
+    private func privacySettings(_ service: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + service) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func pressed() {
+        guard !sleeping, !coordinator.isHolding else { return }
+        refreshPermissions()
+        guard ready, let engine else {
+            if probing { showNotice("Checking on-device speech. Try again shortly.") }
+            else { showSettings() }
+            return
+        }
+        let destination = Destination.capture()
+        inputScreen = destination?.screen
+        coordinator.press(speech: LocalSpeech(engine: engine), target: destination)
+    }
+
+    private func render(_ event: HoldEvent) {
+        if coordinator.busy != busy {
+            busy = coordinator.busy
+            updateIcon()
+        }
+        guard !sleeping else { return }
+        switch event {
+        case .preparing:
+            dismiss?.cancel()
+            panel.show(on: inputScreen)
+        case .listening: panel.listening()
+        case let .transcript(text, settled): panel.update(text: text, settled: settled)
+        case let .level(value): panel.setLevel(value)
+        case .finishing: panel.finishing()
+        case let .notice(message): showNotice(message)
+        case .idle: panel.hide()
+        }
+    }
+
+    private func showNotice(_ message: String) {
+        guard !busy, !sleeping else { return }
+        dismiss?.cancel()
+        panel.notice(message)
+        dismiss = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            self?.panel.hide()
+        }
+    }
+
+    func showSample() {
+        guard !busy, !sleeping else { return }
+        dismiss?.cancel()
+        panel.show(on: preferences?.screen)
+        panel.sample()
+        dismiss = Task { [weak self] in
+            let settled = "Let’s move the review to Thursday."
+            let words = (settled + " I’ll send a new invite.").split(separator: " ")
+            for i in words.indices {
+                guard !Task.isCancelled else { return }
+                let text = words[...i].joined(separator: " ")
+                self?.panel.setLevel([0.4, 0.75, 0.3, 0.9, 0.5][i % 5])
+                self?.panel.update(text: text, settled: text.hasPrefix(settled) ? settled : "")
+                do { try await Task.sleep(for: .milliseconds(175)) } catch { return }
+            }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            self?.panel.hide()
+        }
+    }
+
+    private func updateIcon() {
+        let symbol = busy ? "waveform.circle.fill" : (coordinator.uninserted.isEmpty ? "waveform" : "waveform.badge.exclamationmark")
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Flow Local")
+            ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: "Flow Local")
+        image?.isTemplate = true
+        item.button?.image = image
+        item.button?.toolTip = ready ? "Flow Local · Hold \(shortcut.hint)" : "Flow Local · Set up dictation"
+    }
+
+    @objc func showSettings() {
+        refreshPermissions()
+        if preferences == nil {
+            let content = NSHostingController(rootView: SettingsView(app: self))
+            let window = NSWindow(contentViewController: content)
+            window.title = "Flow Local"
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.styleMask = [.titled, .closable, .fullSizeContentView]
+            window.isReleasedWhenClosed = false
+            window.isRestorable = false
+            window.center()
+            preferences = window
+        }
+        UserDefaults.standard.set(true, forKey: "seenSetup")
+        NSApp.activate(ignoringOtherApps: true)
+        preferences?.makeKeyAndOrderFront(nil)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        refreshPermissions()
+        menu.removeAllItems()
+        menu.autoenablesItems = false
+        func add(_ title: String, _ action: Selector? = nil, key: String = "") -> NSMenuItem {
+            let entry = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            entry.target = self
+            entry.isEnabled = action != nil
+            menu.addItem(entry)
+            return entry
+        }
+
+        let title = ready ? "Hold \(shortcut.label) to dictate" : "Set up dictation to get started"
+        _ = add(busy ? "Dictating…" : title)
+        if !accessibility { _ = add("Copy only · Allow Accessibility to paste") }
+        if !coordinator.uninserted.isEmpty {
+            menu.addItem(.separator())
+            _ = add("Not pasted or unconfirmed")
+            for result in coordinator.uninserted.reversed() {
+                let time = result.date.formatted(date: .omitted, time: .standard)
+                let label = result.uncertain ? "Copy \(time) · Check field first" : "Copy \(time)"
+                let copy = add(label, #selector(copyResult(_:)))
+                copy.representedObject = result.id as NSUUID
+            }
+            _ = add("Discard Unpasted Text…", #selector(discardResults))
+        }
+        menu.addItem(.separator())
+        _ = add("Settings…", #selector(showSettings), key: ",")
+        _ = add("Quit Flow Local", #selector(quit), key: "q")
+    }
+
+    @objc private func copyResult(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID,
+              let result = coordinator.uninserted.first(where: { $0.id == id }) else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
+        if pasteboard.setString(result.text, forType: .string) {
+            coordinator.forget(id)
+            updateIcon()
+            showNotice("Copied on this Mac.")
+        } else {
+            showNotice("Copy failed. The text is still available in the menu bar.")
+        }
+    }
+
+    private func confirmDiscard() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Discard unpasted dictation?"
+        alert.informativeText = "These words are only in memory. You can copy them from the menu bar before quitting."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Discard").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    @objc private func discardResults() {
+        let ids = coordinator.uninserted.map(\.id)
+        if confirmDiscard() {
+            ids.forEach(coordinator.forget)
+            updateIcon()
+        }
+    }
+
+    @objc private func quit() {
+        if !coordinator.uninserted.isEmpty && !confirmDiscard() { return }
+        NSApp.terminate(nil)
+    }
+
+    private func observeInterruptions() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification] {
+            workspace.addObserver(self, selector: #selector(suspend), name: name, object: nil)
+        }
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.sessionDidBecomeActiveNotification] {
+            workspace.addObserver(self, selector: #selector(wake), name: name, object: nil)
+        }
+        let distributed = DistributedNotificationCenter.default()
+        distributed.addObserver(self, selector: #selector(suspend), name: .init("com.apple.screenIsLocked"), object: nil)
+        distributed.addObserver(self, selector: #selector(wake), name: .init("com.apple.screenIsUnlocked"), object: nil)
+    }
+
+    @objc private func suspend() {
+        sleeping = true
+        dismiss?.cancel()
+        key.reset()
+        coordinator.interrupt()
+        panel.hide()
+    }
+
+    @objc private func wake() { sleeping = false }
+}
