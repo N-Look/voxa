@@ -24,6 +24,7 @@ final class HoldCoordinatorTests: XCTestCase {
         second.emit("obsolete")
         second.fail("too late")
         try await first.finish("one")
+        try await waitFor { !rig.holds.busy }
         XCTAssertEqual(rig.field.attempts, ["one", "two"])
         XCTAssertEqual(rig.field.rebases, 1)
         XCTAssertTrue(rig.holds.uninserted.isEmpty)
@@ -46,6 +47,7 @@ final class HoldCoordinatorTests: XCTestCase {
         rig.holds.release()
         let literal = "um, I I said Tuesday—no, Thursday\nkeep  both"
         try await speech.finish("  " + literal + "\n")
+        try await waitFor { !rig.holds.busy }
         let completed = rig.events
         speech.emit("late correction")
         speech.level(1)
@@ -107,16 +109,19 @@ final class HoldCoordinatorTests: XCTestCase {
         let first = try await rig.begin()
         try await rig.release(first)
         try await first.finish("Meet on Tuesday")
+        try await waitFor { !rig.holds.busy }
         rig.field.text = "Meet on Thursday "
         let second = try await rig.begin()
         try await rig.release(second)
         try await second.finish("at three")
+        try await waitFor { !rig.holds.busy }
         XCTAssertEqual(rig.field.text, "Meet on Thursday at three")
 
         let moved = try await rig.begin()
         rig.field.text += "!"
         try await rig.release(moved)
         try await moved.finish("another phrase")
+        try await waitFor { !rig.holds.busy }
         XCTAssertEqual(rig.field.text, "Meet on Thursday at three!")
         let failed = try XCTUnwrap(rig.holds.uninserted.first)
         XCTAssertEqual(failed.text, "another phrase")
@@ -137,13 +142,121 @@ final class HoldCoordinatorTests: XCTestCase {
     @MainActor
     func testUnconfirmedWriteIsNeverRetried() async throws {
         let rig = HoldFixture()
-        rig.field.confirmsWrite = false
+        rig.field.result = .unverified
         let speech = try await rig.begin()
         try await rig.release(speech)
         try await speech.finish("once")
+        try await waitFor { !rig.holds.busy }
         rig.holds.release()
         XCTAssertEqual(rig.field.attempts, ["once"])
         XCTAssertEqual(rig.holds.uninserted.map(\.uncertain), [true])
+    }
+
+    @MainActor
+    func testNewHoldsRecordWhilePasteWaitsAndWriteOnlyAfterCleanup() async throws {
+        let rig = HoldFixture()
+        let before = PasteGate()
+        let cleanup = PasteGate()
+        rig.field.beforeWrite = before
+        rig.field.afterWrite = cleanup
+        let first = try await rig.begin()
+        try await rig.release(first)
+        try await first.finish("first")
+        try await waitFor { before.entered }
+        XCTAssertTrue(rig.holds.busy)
+        XCTAssertFalse(rig.holds.isHolding)
+        let second = try await rig.begin()
+        second.emit("second")
+        try await rig.release(second)
+        try await second.finish("second")
+        XCTAssertEqual(rig.field.attempts, ["first"])
+        XCTAssertTrue(rig.field.text.isEmpty)
+
+        before.resume()
+        try await waitFor { cleanup.entered }
+        XCTAssertEqual(rig.field.text, "first")
+        XCTAssertEqual(rig.field.attempts, ["first"])
+        let third = try await rig.begin()
+        third.emit("third")
+        cleanup.resume()
+        try await waitFor { rig.field.text == "firstsecond" }
+        XCTAssertEqual(rig.events.last, .transcript("third", settled: ""))
+        try await rig.release(third)
+        try await third.finish("third")
+        try await waitFor { !rig.holds.busy }
+        XCTAssertEqual(rig.field.attempts, ["first", "second", "third"])
+        XCTAssertEqual(rig.field.text, "firstsecondthird")
+        XCTAssertTrue(rig.holds.uninserted.isEmpty)
+    }
+
+    @MainActor
+    func testInterruptionCancelsWaitingPasteAndSavesEachPendingTakeOnce() async throws {
+        let rig = HoldFixture()
+        let gate = PasteGate()
+        rig.field.beforeWrite = gate
+        let first = try await rig.begin()
+        try await rig.release(first)
+        try await first.finish("first")
+        try await waitFor { gate.entered }
+        let second = try await rig.begin()
+        try await rig.release(second)
+        try await second.finish("second")
+        rig.holds.interrupt()
+        rig.holds.interrupt()
+        try await waitFor { !rig.holds.busy }
+        XCTAssertTrue(gate.cancelled)
+        XCTAssertTrue(rig.field.text.isEmpty)
+        XCTAssertEqual(rig.field.attempts, ["first"])
+        XCTAssertEqual(rig.holds.uninserted.map(\.text), ["first", "second"])
+        XCTAssertFalse(rig.holds.uninserted.contains(where: \.uncertain))
+
+        let fresh = try await rig.begin()
+        try await rig.release(fresh)
+        try await fresh.finish("after wake")
+        try await waitFor { !rig.holds.busy }
+        XCTAssertEqual(rig.field.text, "after wake")
+        XCTAssertEqual(rig.field.attempts, ["first", "after wake"])
+    }
+
+    @MainActor
+    func testInterruptedCleanupAfterPostedPasteDoesNotReportFailureOrSaveText() async throws {
+        let rig = HoldFixture()
+        let cleanup = PasteGate()
+        rig.field.result = .posted
+        rig.field.afterWrite = cleanup
+        let speech = try await rig.begin()
+        try await rig.release(speech)
+        try await speech.finish("posted once")
+        try await waitFor { cleanup.entered }
+        rig.holds.interrupt()
+        try await waitFor { !rig.holds.busy }
+        XCTAssertTrue(cleanup.cancelled)
+        XCTAssertEqual(rig.field.text, "posted once")
+        XCTAssertEqual(rig.field.attempts, ["posted once"])
+        XCTAssertTrue(rig.holds.uninserted.isEmpty)
+        XCTAssertEqual(rig.events.last, .idle)
+    }
+
+    @MainActor
+    func testUnavailableAndBlockedTargetsGiveSpecificCopyNotices() async throws {
+        let rig = HoldFixture()
+        let unsupported = ControlledSpeech()
+        rig.holds.press(speech: unsupported, target: nil, unavailableReason: "No text field.")
+        try await waitFor { rig.events.last == .listening }
+        try await rig.release(unsupported)
+        try await unsupported.finish("copy this")
+        try await waitFor { !rig.holds.busy }
+        XCTAssertEqual(rig.events.last, .notice("No text field. Copy from the menu bar."))
+
+        rig.field.result = .blocked("Clipboard changed.")
+        let blocked = try await rig.begin()
+        try await rig.release(blocked)
+        try await blocked.finish("copy that")
+        try await waitFor { !rig.holds.busy }
+        XCTAssertEqual(rig.events.last, .notice("Clipboard changed. Copy from the menu bar."))
+        XCTAssertEqual(rig.holds.uninserted.map(\.text), ["copy this", "copy that"])
+        XCTAssertFalse(rig.holds.uninserted.contains(where: \.uncertain))
+        XCTAssertTrue(rig.field.text.isEmpty)
     }
 
     @MainActor
@@ -274,8 +387,26 @@ private final class ControlledSpeech: SpeechSession {
 }
 
 @MainActor
+private final class PasteGate {
+    private let gate = AsyncStream<Void>.makeStream()
+    private(set) var entered = false
+    private(set) var cancelled = false
+
+    func wait() async {
+        entered = true
+        // Cancellation wakes an AsyncStream iterator even when no value is sent.
+        for await _ in gate.stream {}
+        cancelled = Task.isCancelled
+    }
+
+    func resume() { gate.continuation.finish() }
+}
+
+@MainActor
 private final class FakeField {
-    var confirmsWrite = true
+    var result: InsertionResult = .inserted
+    var beforeWrite: PasteGate?
+    var afterWrite: PasteGate?
     var text = ""
     var attempts: [String] = []
     var rebases = 0
@@ -292,12 +423,25 @@ private final class FakeTarget: InsertionTarget {
         caret = field.text.utf16.count
     }
 
-    func insert(_ text: String) -> InsertionResult {
+    func insert(_ text: String) async -> InsertionResult {
         field.attempts.append(text)
-        guard field.text.utf16.count == caret else { return .refused }
+        if let gate = field.beforeWrite {
+            field.beforeWrite = nil
+            await gate.wait()
+        }
+        guard !Task.isCancelled, field.text.utf16.count == caret else { return .refused }
+        let result = field.result
+        switch result {
+        case .refused, .blocked: return result
+        case .inserted, .unverified, .posted: break
+        }
         field.text += text
         insertedEnd = field.text.utf16.count
-        return field.confirmsWrite ? .inserted : .unverified
+        if let gate = field.afterWrite {
+            field.afterWrite = nil
+            await gate.wait()
+        }
+        return result
     }
 
     func rebase(after previous: FakeTarget) {

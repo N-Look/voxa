@@ -9,11 +9,18 @@ protocol SpeechSession: AnyObject {
     func cancel()
 }
 
-enum InsertionResult { case inserted, refused, unverified }
+enum InsertionResult {
+    case inserted
+    case posted // Command-V was sent to an editor with no readable selection.
+    case refused
+    case blocked(String)
+    case unverified
+}
 
 @MainActor
 protocol InsertionTarget: AnyObject {
-    func insert(_ text: String) -> InsertionResult
+    /// Respect cancellation before writing and finish any clipboard cleanup before returning.
+    func insert(_ text: String) async -> InsertionResult
     func rebase(after previous: Self)
 }
 
@@ -42,23 +49,26 @@ final class HoldCoordinator<Target: InsertionTarget> {
         var failure: String?
         let speech: any SpeechSession
         let target: Target?
-        init(_ speech: any SpeechSession, _ target: Target?) {
+        let unavailableReason: String?
+        init(_ speech: any SpeechSession, _ target: Target?, _ unavailableReason: String?) {
             self.speech = speech
             self.target = target
+            self.unavailableReason = unavailableReason
         }
     }
 
     private var queue: [Take] = []
     private var active: Take?
+    private var insertion: Task<Void, Never>?
     private var nextNotice: String?
     private(set) var uninserted: [UninsertedText] = []
     var onEvent: (HoldEvent) -> Void = { _ in }
     var busy: Bool { !queue.isEmpty }
     var isHolding: Bool { active != nil }
 
-    func press(speech: any SpeechSession, target: Target?) {
+    func press(speech: any SpeechSession, target: Target?, unavailableReason: String? = nil) {
         guard active == nil else { return }
-        let take = Take(speech, target)
+        let take = Take(speech, target, unavailableReason)
         queue.append(take)
         active = take
         onEvent(.preparing)
@@ -125,7 +135,9 @@ final class HoldCoordinator<Target: InsertionTarget> {
         // pending automatic writes, including already finished queued holds.
         guard busy else { return }
         active = nil
+        insertion?.cancel()
         for take in queue {
+            guard take.failure == nil else { continue }
             take.phase = .complete
             take.failure = "Dictation interrupted."
             take.speech.cancel()
@@ -147,32 +159,28 @@ final class HoldCoordinator<Target: InsertionTarget> {
     }
 
     private func drain() {
+        // Keep the first take queued until its target has finished restoring the
+        // clipboard. A new hold can record and finish while that task is suspended.
+        guard insertion == nil else { return }
         while let take = queue.first, take.phase == .complete {
-            queue.removeFirst()
             let text = take.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else {
-                if let failure = take.failure { nextNotice = failure }
-                continue
-            }
-            var uncertain = false
-            if take.failure == nil, let target = take.target {
-                switch target.insert(text) {
-                case .inserted:
-                    for pending in queue { pending.target?.rebase(after: target) }
-                    continue
-                case .unverified: uncertain = true
-                case .refused: break
+            if !text.isEmpty, take.failure == nil, let target = take.target {
+                insertion = Task { [weak self] in
+                    let result: InsertionResult
+                    if Task.isCancelled {
+                        result = .refused
+                    } else {
+                        result = await target.insert(text)
+                    }
+                    self?.finishInsertion(result, text: text, target: target)
                 }
+                return
             }
-            uninserted.append(UninsertedText(text: text, uncertain: uncertain))
-            if let failure = take.failure {
-                nextNotice = failure + " Copy from the menu bar."
-            } else if uncertain {
-                nextNotice = "Check the field before copying from the menu bar."
-            } else if take.target != nil {
-                nextNotice = "The field changed. Copy from the menu bar."
+            queue.removeFirst()
+            if text.isEmpty {
+                if let failure = take.failure { nextNotice = failure }
             } else {
-                nextNotice = "Copy your dictation from the Flow Local menu."
+                saveForCopy(text, reason: take.failure ?? take.unavailableReason)
             }
         }
         if queue.isEmpty {
@@ -180,6 +188,33 @@ final class HoldCoordinator<Target: InsertionTarget> {
             nextNotice = nil
         } else if active == nil {
             onEvent(.finishing)
+        }
+    }
+
+    private func finishInsertion(_ result: InsertionResult, text: String, target: Target) {
+        let take = queue.removeFirst()
+        insertion = nil
+        switch result {
+        case .inserted, .posted:
+            // A cancellation during cleanup cannot undo a paste that was already posted.
+            for pending in queue { pending.target?.rebase(after: target) }
+        case .unverified:
+            uninserted.append(UninsertedText(text: text, uncertain: true))
+            nextNotice = "Check the field before copying from the menu bar."
+        case .refused:
+            saveForCopy(text, reason: take.failure ?? "The field changed.")
+        case .blocked(let reason):
+            saveForCopy(text, reason: take.failure ?? reason)
+        }
+        drain()
+    }
+
+    private func saveForCopy(_ text: String, reason: String?) {
+        uninserted.append(UninsertedText(text: text, uncertain: false))
+        if let reason {
+            nextNotice = reason + " Copy from the menu bar."
+        } else {
+            nextNotice = "Copy your dictation from the Flow Local menu."
         }
     }
 }
