@@ -4,6 +4,8 @@ import XCTest
 final class DestinationTests: XCTestCase {
     func testFieldAllowlistRejectsSecureAndUnknownControls() {
         XCTAssertTrue(Destination.accepts(role: "AXTextArea", subrole: nil))
+        XCTAssertTrue(Destination.accepts(role: "AXTextArea", subrole: nil, enabled: kCFBooleanTrue))
+        XCTAssertFalse(Destination.accepts(role: "AXTextArea", subrole: nil, enabled: kCFBooleanFalse))
         XCTAssertTrue(Destination.accepts(role: "AXTextField", subrole: "AXSearchField" as CFString))
         XCTAssertFalse(Destination.accepts(role: "AXTextField", subrole: "AXSecureTextField" as CFString))
         XCTAssertFalse(Destination.accepts(role: "AXTextArea", subrole: "CustomControl" as CFString))

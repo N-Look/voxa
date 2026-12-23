@@ -47,11 +47,23 @@ final class Destination {
     }
 
     /// Reject secure fields and unfamiliar custom subroles before inspecting ranges.
-    nonisolated static func accepts(role: String, subrole: CFTypeRef?) -> Bool {
+    nonisolated static func accepts(role: String, subrole: CFTypeRef?, enabled: CFTypeRef? = nil) -> Bool {
         guard role == kAXTextFieldRole || role == kAXTextAreaRole else { return false }
+        if let enabled, enabled as? Bool != true { return false }
         guard let subrole else { return true }
         guard let name = subrole as? String else { return false }
         return name == kAXUnknownSubrole || name == kAXSearchFieldSubrole
+    }
+
+    /// Accessibility coordinates start at the top left of the primary display.
+    var screen: NSScreen? {
+        guard let main = NSScreen.screens.first,
+              let raw = try? field.attribute(kAXPositionAttribute),
+              CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        guard AXValueGetValue(raw as! AXValue, .cgPoint, &point) else { return nil }
+        let origin = NSPoint(x: point.x, y: main.frame.maxY - point.y)
+        return NSScreen.screens.first { $0.frame.contains(origin) }
     }
 
     private func sameField(as other: Destination) -> Bool {
@@ -64,11 +76,11 @@ final class Destination {
         point.rebase(sameField: same, from: previous.point, to: previous.inserted)
     }
 
-    func insert(_ text: String) -> Bool {
-        guard !attempted else { return false }
+    func insert(_ text: String) -> InsertionResult {
+        guard !attempted else { return .refused }
         attempted = true
         guard let current = Self.capture(), sameField(as: current), point == current.point else {
-            return false
+            return .refused
         }
 
         // Never request the document or the selected text. Only the two boundary
@@ -77,22 +89,24 @@ final class Destination {
         let right = field.character(at: NSMaxRange(point.range), length: point.documentLength)
         guard let replacement = InsertionPoint.spaced(text, left: left, right: right),
               let end = point.afterInserting(replacement),
-              let verified = Self.capture(), sameField(as: verified), point == verified.point,
-              AXUIElementSetAttributeValue(
+              let verified = Self.capture(), sameField(as: verified), point == verified.point else {
+            return .refused
+        }
+        guard AXUIElementSetAttributeValue(
                 field, kAXSelectedTextAttribute as CFString, replacement as CFString
-              ) == .success else { return false }
+              ) == .success else { return .unverified }
 
         // Most controls move the caret themselves. Some leave the inserted text
         // selected. Collapse that exact selection only, never a different one.
         guard let result = Self.capture(), sameField(as: result),
-              result.point.documentLength == end.documentLength else { return false }
+              result.point.documentLength == end.documentLength else { return .unverified }
         if result.point != end {
             let selection = NSRange(location: point.range.location, length: replacement.utf16.count)
             guard result.point.range == selection, field.collapseSelection(at: end.range.location),
-                  field.insertionPoint == end else { return false }
+                  field.insertionPoint == end else { return .unverified }
         }
         inserted = end
-        return true
+        return .inserted
     }
 }
 
@@ -118,8 +132,8 @@ private extension AXUIElement {
     var isWritableText: Bool {
         do {
             guard let role = try attribute(kAXRoleAttribute) as? String,
-                  try Destination.accepts(role: role, subrole: attribute(kAXSubroleAttribute)),
-                  try attribute(kAXEnabledAttribute) as? Bool == true else { return false }
+                  try Destination.accepts(role: role, subrole: attribute(kAXSubroleAttribute),
+                                          enabled: attribute(kAXEnabledAttribute)) else { return false }
             return canSet(kAXSelectedTextAttribute)
         } catch {
             // A failed subrole read is different from the absence of a subrole.

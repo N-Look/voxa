@@ -9,9 +9,11 @@ protocol SpeechSession: AnyObject {
     func cancel()
 }
 
+enum InsertionResult { case inserted, refused, unverified }
+
 @MainActor
 protocol InsertionTarget: AnyObject {
-    func insert(_ text: String) -> Bool
+    func insert(_ text: String) -> InsertionResult
     func rebase(after previous: Self)
 }
 
@@ -152,18 +154,25 @@ final class HoldCoordinator<Target: InsertionTarget> {
                 if let failure = take.failure { nextNotice = failure }
                 continue
             }
-            if take.failure == nil, let target = take.target, target.insert(text) {
-                for pending in queue { pending.target?.rebase(after: target) }
-                continue
+            var uncertain = false
+            if take.failure == nil, let target = take.target {
+                switch target.insert(text) {
+                case .inserted:
+                    for pending in queue { pending.target?.rebase(after: target) }
+                    continue
+                case .unverified: uncertain = true
+                case .refused: break
+                }
             }
-            let uncertain = take.failure == nil && take.target != nil
             uninserted.append(UninsertedText(text: text, uncertain: uncertain))
             if let failure = take.failure {
                 nextNotice = failure + " Copy from the menu bar."
             } else if uncertain {
                 nextNotice = "Check the field before copying from the menu bar."
+            } else if take.target != nil {
+                nextNotice = "The field changed. Copy from the menu bar."
             } else {
-                nextNotice = "No writable field. Copy from the menu bar."
+                nextNotice = "Copy your dictation from the Flow Local menu."
             }
         }
         if queue.isEmpty {

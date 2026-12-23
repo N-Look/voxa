@@ -120,7 +120,7 @@ final class HoldCoordinatorTests: XCTestCase {
         XCTAssertEqual(rig.field.text, "Meet on Thursday at three!")
         let failed = try XCTUnwrap(rig.holds.uninserted.first)
         XCTAssertEqual(failed.text, "another phrase")
-        XCTAssertTrue(failed.uncertain)
+        XCTAssertFalse(failed.uncertain)
         guard case .notice = rig.events.last else { return XCTFail("Expected recovery notice") }
 
         let unsupported = ControlledSpeech()
@@ -132,6 +132,18 @@ final class HoldCoordinatorTests: XCTestCase {
         XCTAssertEqual(rig.holds.uninserted.map(\.text), ["copy only"])
         XCTAssertEqual(rig.holds.uninserted.map(\.uncertain), [false])
         XCTAssertEqual(rig.field.attempts, ["Meet on Tuesday", "at three", "another phrase"])
+    }
+
+    @MainActor
+    func testUnconfirmedWriteIsNeverRetried() async throws {
+        let rig = HoldFixture()
+        rig.field.confirmsWrite = false
+        let speech = try await rig.begin()
+        try await rig.release(speech)
+        try await speech.finish("once")
+        rig.holds.release()
+        XCTAssertEqual(rig.field.attempts, ["once"])
+        XCTAssertEqual(rig.holds.uninserted.map(\.uncertain), [true])
     }
 
     @MainActor
@@ -263,6 +275,7 @@ private final class ControlledSpeech: SpeechSession {
 
 @MainActor
 private final class FakeField {
+    var confirmsWrite = true
     var text = ""
     var attempts: [String] = []
     var rebases = 0
@@ -279,12 +292,12 @@ private final class FakeTarget: InsertionTarget {
         caret = field.text.utf16.count
     }
 
-    func insert(_ text: String) -> Bool {
+    func insert(_ text: String) -> InsertionResult {
         field.attempts.append(text)
-        guard field.text.utf16.count == caret else { return false }
+        guard field.text.utf16.count == caret else { return .refused }
         field.text += text
         insertedEnd = field.text.utf16.count
-        return true
+        return field.confirmsWrite ? .inserted : .unverified
     }
 
     func rebase(after previous: FakeTarget) {
