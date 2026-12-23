@@ -26,8 +26,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var preferences: NSWindow?
     private var dismiss: Task<Void, Never>?
+    private var sampleTimer: Task<Void, Never>?
     private var inputScreen: NSScreen?
     private var sleeping = false
+    private var runningSample = false
 
     @Published private(set) var engine: SpeechEngine?
     @Published private(set) var probing = false
@@ -38,6 +40,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
     @Published private(set) var speech = SFSpeechRecognizer.authorizationStatus()
     @Published private(set) var accessibility = Destination.isTrusted
     @Published private(set) var busy = false
+    @Published private(set) var testNextHold = false
 
     var ready: Bool {
         bound && engine != nil && mic == .authorized && (engine != .legacy || speech == .authorized)
@@ -67,6 +70,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
         key.close()
         sleeping = true
         coordinator.interrupt()
+        LocalPaste.restoreIfNeeded()
         dismiss?.cancel()
         panel.hide()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -142,14 +146,42 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
     private func pressed() {
         guard !sleeping, !coordinator.isHolding else { return }
         refreshPermissions()
-        guard ready, let engine else {
+        let speech: any SpeechSession
+        if testNextHold {
+            disarmTest()
+            speech = PasteSample()
+        } else if ready, let engine {
+            speech = LocalSpeech(engine: engine)
+        } else {
             if probing { showNotice("Checking on-device speech. Try again shortly.") }
             else { showSettings() }
             return
         }
+        runningSample = speech is PasteSample
         let destination = Destination.capture()
-        inputScreen = destination?.screen
-        coordinator.press(speech: LocalSpeech(engine: engine), target: destination)
+        inputScreen = destination.target?.screen
+        coordinator.press(speech: speech, target: destination.target, unavailableReason: destination.problem)
+    }
+
+    func toggleTest() {
+        if testNextHold {
+            disarmTest()
+            panel.hide()
+            return
+        }
+        guard !busy, accessibility, bound else { return }
+        testNextHold = true
+        showNotice("Click a text field. Hold and release " + shortcut.label + " to paste “Flow Local test” without the mic.")
+        sampleTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            self?.disarmTest()
+        }
+    }
+
+    private func disarmTest() {
+        sampleTimer?.cancel()
+        sampleTimer = nil
+        testNextHold = false
     }
 
     private func render(_ event: HoldEvent) {
@@ -162,7 +194,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
         case .preparing:
             dismiss?.cancel()
             panel.show(on: inputScreen)
-        case .listening: panel.listening()
+        case .listening:
+            if runningSample { panel.sample() } else { panel.listening() }
         case let .transcript(text, settled): panel.update(text: text, settled: settled)
         case let .level(value): panel.setLevel(value)
         case .finishing: panel.finishing()
@@ -323,6 +356,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
 
     @objc private func suspend() {
         sleeping = true
+        disarmTest()
         dismiss?.cancel()
         key.reset()
         coordinator.interrupt()
@@ -330,4 +364,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
     }
 
     @objc private func wake() { sleeping = false }
+}
+
+/// Exercise the same press, release and target checks without opening the mic.
+@MainActor
+private final class PasteSample: SpeechSession {
+    let settledText = "Flow Local test"
+    func start(onText: @escaping (String) -> Void, onLevel: @escaping (Float) -> Void,
+               onFailure: @escaping (String) -> Void) async throws {
+        onText(settledText)
+    }
+    func stop() async throws -> String { settledText }
+    func cancel() {}
 }

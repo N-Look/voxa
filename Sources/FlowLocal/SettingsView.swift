@@ -63,8 +63,25 @@ struct SettingsView: View {
                 }
                 Divider()
                 permission(symbol: "text.cursor", title: "Accessibility",
-                    detail: "Pastes into the focused field. Without access, copy from the menu bar.",
+                    detail: "Allows insertion. Editors like Codex use a temporary local clipboard paste.",
                     allowed: app.accessibility, button: "Settings", action: app.requestAccessibility)
+                if app.accessibility && app.bound {
+                    Divider()
+                    HStack(spacing: 12) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 17, weight: .medium))
+                            .frame(width: 24)
+                            .foregroundStyle(.secondary)
+                        Text(app.testNextHold
+                             ? "Click a field and use your shortcut within 60 seconds to paste “Flow Local test”."
+                             : "Try the next hold with sample text and no microphone.")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button(app.testNextHold ? "Cancel Test" : "Test Paste", action: app.toggleTest)
+                            .disabled(app.busy)
+                    }
+                }
             }
             .padding(.horizontal, 4)
 

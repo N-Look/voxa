@@ -1,11 +1,13 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 
-/// A single-use destination captured at key down. Only the selection can be written.
+/// A single-use destination. Each route is chosen before the first write.
 @MainActor
 final class Destination {
-    static var isTrusted: Bool { AXIsProcessTrusted() }
+    enum Route { case direct, paste }
 
+    static var isTrusted: Bool { AXIsProcessTrusted() }
     static func requestAccess() {
         let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
@@ -14,48 +16,103 @@ final class Destination {
     private let pid: pid_t
     private let window: AXUIElement
     private let field: AXUIElement
-    private var point: InsertionPoint
+    private let route: Route
+    private var selection: NSRange?
+    private var point: InsertionPoint?
     private var attempted = false
     private var inserted: InsertionPoint?
+    private var insertedRange: NSRange?
 
-    private init(pid: pid_t, window: AXUIElement, field: AXUIElement, point: InsertionPoint) {
+    private init(pid: pid_t, window: AXUIElement, field: AXUIElement, route: Route,
+                 selection: NSRange?, point: InsertionPoint?) {
         self.pid = pid
         self.window = window
         self.field = field
+        self.route = route
+        self.selection = selection
         self.point = point
     }
 
-    static func capture() -> Destination? {
-        guard isTrusted, let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              pid > 0, pid != getpid() else { return nil }
+    struct Capture {
+        let target: Destination?
+        let problem: String?
+        init(_ target: Destination) { self.target = target; problem = nil }
+        init(_ problem: String) { target = nil; self.problem = problem }
+    }
+
+    static func capture() -> Capture {
+        guard isTrusted else { return Capture("Enable Accessibility for Flow Local to paste.") }
+        guard !IsSecureEventInputEnabled() else { return Capture("Secure input is active.") }
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier > 0, front.processIdentifier != getpid()
+        else { return Capture("Click a text field before dictating.") }
+
+        let pid = front.processIdentifier
+        let isCodex = front.bundleIdentifier == "com.openai.codex"
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
-        guard let field = app.element(kAXFocusedUIElementAttribute) else { return nil }
+        let focused = app.element(kAXFocusedUIElementAttribute)
+            ?? AXUIElementCreateSystemWide().element(kAXFocusedUIElementAttribute)
+        let host = app.element(kAXFocusedWindowAttribute) ?? focused?.element(kAXWindowAttribute)
+        guard let window = host else { return Capture("Couldn’t identify the active window.") }
+        // Some Codex builds expose the composer only as the focused web view.
+        // Keep its window identity even if the text range isn't exposed.
+        guard let field = focused ?? (isCodex ? window : nil) else {
+            return Capture("No focused text field.")
+        }
         AXUIElementSetMessagingTimeout(field, 0.2)
-
         var owner: pid_t = 0
-        guard AXUIElementGetPid(field, &owner) == .success, owner == pid,
-              field.isWritableText,
-              let window = field.element(kAXWindowAttribute),
-              let frontWindow = app.element(kAXFocusedWindowAttribute),
-              CFEqual(window, frontWindow),
-              let point = field.insertionPoint,
-              let stillFocused = app.element(kAXFocusedUIElementAttribute),
-              CFEqual(field, stillFocused),
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
-        return Destination(pid: pid, window: window, field: field, point: point)
+        guard AXUIElementGetPid(field, &owner) == .success, owner == pid else {
+            return Capture("Couldn’t verify the focused app.")
+        }
+        let role: String
+        let subrole: CFTypeRef?
+        do {
+            guard let name = try field.attribute(kAXRoleAttribute) as? String else {
+                return Capture("Couldn’t identify the focused control.")
+            }
+            role = name
+            subrole = try field.attribute(kAXSubroleAttribute)
+        } catch {
+            return Capture("Couldn’t verify the focused control.")
+        }
+        let enabled = try? field.attribute(kAXEnabledAttribute)
+        guard accepts(role: role, subrole: subrole, enabled: enabled, codex: isCodex) else {
+            return Capture("The focused control can’t receive dictation.")
+        }
+
+        let selection = field.selectedRange
+        if field.hasMultipleSelections { return Capture("Select only one insertion point.") }
+        let point = selection.flatMap { field.point(for: $0) }
+        let route = route(isCodex: isCodex, canReplace: field.canSet(kAXSelectedTextAttribute),
+                          hasExactPoint: point != nil)
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            return Capture("The active app changed.")
+        }
+        return Capture(Destination(pid: pid, window: window, field: field, route: route,
+                                   selection: selection, point: point))
     }
 
-    /// Reject secure fields and unfamiliar custom subroles before inspecting ranges.
-    nonisolated static func accepts(role: String, subrole: CFTypeRef?, enabled: CFTypeRef? = nil) -> Bool {
-        guard role == kAXTextFieldRole || role == kAXTextAreaRole else { return false }
+    nonisolated static func route(isCodex: Bool, canReplace: Bool, hasExactPoint: Bool) -> Route {
+        // A rich editor can advertise AXSelectedText yet ignore the write.
+        // Pasting into Codex runs the composer's normal input and undo handlers.
+        !isCodex && canReplace && hasExactPoint ? .direct : .paste
+    }
+
+    nonisolated static func accepts(role: String, subrole: CFTypeRef?,
+                                    enabled: CFTypeRef? = nil, codex: Bool = false) -> Bool {
         if let enabled, enabled as? Bool != true { return false }
+        let text = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role)
+        let webContainer = codex && ["AXWebArea", "AXGroup", "AXScrollArea", "AXWindow",
+                                      "AXApplication", "AXUnknown"].contains(role)
+        guard text || webContainer else { return false }
         guard let subrole else { return true }
-        guard let name = subrole as? String else { return false }
-        return name == kAXUnknownSubrole || name == kAXSearchFieldSubrole
+        guard let name = subrole as? String,
+              !name.localizedCaseInsensitiveContains("secure"),
+              !name.localizedCaseInsensitiveContains("password") else { return false }
+        return codex || name == kAXUnknownSubrole || name == kAXSearchFieldSubrole
     }
 
-    /// Accessibility coordinates start at the top left of the primary display.
     var screen: NSScreen? {
         guard let main = NSScreen.screens.first,
               let raw = try? field.attribute(kAXPositionAttribute),
@@ -70,47 +127,70 @@ final class Destination {
         pid == other.pid && CFEqual(window, other.window) && CFEqual(field, other.field)
     }
 
-    func rebase(after previous: Destination) {
-        guard !attempted else { return }
-        let same = sameField(as: previous)
-        point.rebase(sameField: same, from: previous.point, to: previous.inserted)
+    private func isCurrent() -> Bool {
+        guard let now = Self.capture().target, sameField(as: now) else { return false }
+        if let selection, selection != now.selection { return false }
+        if let point, point != now.point { return false }
+        return true
     }
 
-    func insert(_ text: String) -> InsertionResult {
-        guard !attempted else { return .refused }
+    func rebase(after previous: Destination) {
+        guard !attempted, sameField(as: previous), selection == previous.selection,
+              point == previous.point, let end = previous.insertedRange else { return }
+        selection = end
+        point = previous.inserted
+    }
+
+    func insert(_ text: String) async -> InsertionResult {
+        guard !attempted, !Task.isCancelled else { return .refused }
         attempted = true
-        guard let current = Self.capture(), sameField(as: current), point == current.point else {
-            return .refused
+        guard isCurrent() else { return .refused }
+
+        // Read only adjacent characters, never a field's value or a selection's text.
+        let left = point.flatMap { field.character(at: $0.range.location - 1, length: $0.documentLength) }
+        let right = point.flatMap { field.character(at: NSMaxRange($0.range), length: $0.documentLength) }
+        guard let replacement = InsertionPoint.spaced(text, left: left, right: right) else { return .refused }
+        let end = point?.afterInserting(replacement)
+        if route == .paste {
+            let expectedRange = selection.map { NSRange(location: $0.location + replacement.utf16.count, length: 0) }
+            return await LocalPaste.perform(replacement, pid: pid, validate: isCurrent) {
+                guard let expectedRange, let result = Self.capture().target,
+                      self.sameField(as: result), result.selection == expectedRange,
+                      end == nil || result.point == end else { return false }
+                self.inserted = result.point
+                self.insertedRange = expectedRange
+                return true
+            }
         }
 
-        // Never request the document or the selected text. Only the two boundary
-        // characters are useful for joining consecutive holds and manual edits.
-        let left = field.character(at: point.range.location - 1, length: point.documentLength)
-        let right = field.character(at: NSMaxRange(point.range), length: point.documentLength)
-        guard let replacement = InsertionPoint.spaced(text, left: left, right: right),
-              let end = point.afterInserting(replacement),
-              let verified = Self.capture(), sameField(as: verified), point == verified.point else {
-            return .refused
-        }
+        guard let point, let end, !Task.isCancelled, isCurrent() else { return .refused }
         guard AXUIElementSetAttributeValue(
-                field, kAXSelectedTextAttribute as CFString, replacement as CFString
-              ) == .success else { return .unverified }
+            field, kAXSelectedTextAttribute as CFString, replacement as CFString
+        ) == .success else { return .unverified }
 
-        // Most controls move the caret themselves. Some leave the inserted text
-        // selected. Collapse that exact selection only, never a different one.
-        guard let result = Self.capture(), sameField(as: result),
-              result.point.documentLength == end.documentLength else { return .unverified }
-        if result.point != end {
-            let selection = NSRange(location: point.range.location, length: replacement.utf16.count)
-            guard result.point.range == selection, field.collapseSelection(at: end.range.location),
-                  field.insertionPoint == end else { return .unverified }
+        // Allow the editor to publish its new selection. Never retry a write.
+        for delay in [0, 30, 80, 120] {
+            if delay > 0 {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .unverified }
+            }
+            guard let result = Self.capture().target, sameField(as: result) else { return .unverified }
+            guard result.point?.documentLength == end.documentLength else { continue }
+            if result.point != end {
+                let range = NSRange(location: point.range.location, length: replacement.utf16.count)
+                guard result.selection == range, field.collapseSelection(at: end.range.location),
+                      field.selectedRange == end.range else { continue }
+            }
+            inserted = end
+            insertedRange = end.range
+            return .inserted
         }
-        inserted = end
-        return .inserted
+        return .unverified
     }
 }
 
 private extension AXUIElement {
+    enum ReadError: Error { case unavailable }
+
     func attribute(_ name: String) throws -> CFTypeRef? {
         var value: CFTypeRef?
         switch AXUIElementCopyAttributeValue(self, name as CFString, &value) {
@@ -120,25 +200,11 @@ private extension AXUIElement {
         }
     }
 
-    enum ReadError: Error { case unavailable }
-
     func element(_ name: String) -> AXUIElement? {
         guard let value = try? attribute(name), CFGetTypeID(value) == AXUIElementGetTypeID() else {
             return nil
         }
         return (value as! AXUIElement)
-    }
-
-    var isWritableText: Bool {
-        do {
-            guard let role = try attribute(kAXRoleAttribute) as? String,
-                  try Destination.accepts(role: role, subrole: attribute(kAXSubroleAttribute),
-                                          enabled: attribute(kAXEnabledAttribute)) else { return false }
-            return canSet(kAXSelectedTextAttribute)
-        } catch {
-            // A failed subrole read is different from the absence of a subrole.
-            return false
-        }
     }
 
     func canSet(_ name: String) -> Bool {
@@ -147,26 +213,24 @@ private extension AXUIElement {
             && writable.boolValue
     }
 
-    var insertionPoint: InsertionPoint? {
-        do {
-            guard let length = try attribute(kAXNumberOfCharactersAttribute) as? Int,
-                  let raw = try attribute(kAXSelectedTextRangeAttribute),
-                  let range = Self.range(raw) else { return nil }
-            if let rawRanges = try attribute(kAXSelectedTextRangesAttribute) {
-                guard let ranges = rawRanges as? [CFTypeRef], ranges.count == 1,
-                      Self.range(ranges[0]) == range else { return nil }
-            }
-            return InsertionPoint(range: range, documentLength: length)
-        } catch {
-            return nil
-        }
+    var hasMultipleSelections: Bool {
+        guard let ranges = try? attribute(kAXSelectedTextRangesAttribute) as? [CFTypeRef] else { return false }
+        return ranges.count > 1
     }
 
-    static func range(_ value: CFTypeRef) -> NSRange? {
-        guard CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+    var selectedRange: NSRange? {
+        guard let value = try? attribute(kAXSelectedTextRangeAttribute),
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var range = CFRange()
-        guard AXValueGetValue(value as! AXValue, .cfRange, &range) else { return nil }
+        guard AXValueGetValue(value as! AXValue, .cfRange, &range),
+              range.location >= 0, range.length >= 0,
+              range.location < NSNotFound - range.length else { return nil }
         return NSRange(location: range.location, length: range.length)
+    }
+
+    func point(for range: NSRange) -> InsertionPoint? {
+        guard let length = try? attribute(kAXNumberOfCharactersAttribute) as? Int else { return nil }
+        return InsertionPoint(range: range, documentLength: length)
     }
 
     func character(at index: Int, length: Int) -> Character? {
