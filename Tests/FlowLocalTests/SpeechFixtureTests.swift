@@ -5,7 +5,7 @@ import XCTest
 
 final class SpeechFixtureTests: XCTestCase {
     @MainActor
-    func testInstalledEnglishModelStreamsACompleteTake() async throws {
+    private func makeFixture(_ text: String, at fixture: URL) async throws {
         try XCTSkipUnless(
             ProcessInfo.processInfo.environment["FLOW_LOCAL_SPEECH_TEST"] == "1",
             "Set FLOW_LOCAL_SPEECH_TEST=1 to exercise the installed Apple speech model."
@@ -13,20 +13,53 @@ final class SpeechFixtureTests: XCTestCase {
         let engine = await LocalSpeech.availableEngine()
         XCTAssertEqual(engine, .analyzer)
 
-        let fixture = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString).appendingPathExtension("aiff")
-        defer { try? FileManager.default.removeItem(at: fixture) }
         let synth = Process()
         synth.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        synth.arguments = [
-            "-o", fixture.path,
-            "Let's move the review to Thursday at three. [[slnc 1000]] " +
-            "I would like to walk down the road. [[slnc 1000]] " +
-            "Tomorrow the weather will be partly cloudy."
-        ]
+        synth.arguments = ["-o", fixture.path, text]
         try synth.run()
         synth.waitUntilExit()
         XCTAssertEqual(synth.terminationStatus, 0)
+    }
+
+    @MainActor
+    func testReleaseBeforeFirstAudioBufferReturnsEmpty() async throws {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathExtension("caf")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let empty = try AVAudioFile(forWriting: file, settings: format.settings)
+        empty.close()
+        let text = try await LocalSpeech.transcribeFixture(file, realtime: false) { _ in
+            XCTFail("An empty take should not produce any transcript updates")
+        }
+        XCTAssertEqual(text, "")
+    }
+
+    @MainActor
+    func testReleaseBeforeRecognitionStartsStillDrainsOpeningWords() async throws {
+        let fixture = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathExtension("aiff")
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        try await makeFixture("Let's move the review to Thursday.", at: fixture)
+
+        // No suspension between beginRecognition and stop. The main actor
+        // seals the stream before the scheduled preparation task can start.
+        let text = try await LocalSpeech.transcribeFixture(fixture, realtime: false) { _ in }
+        let anchors = ["move", "review", "thursday"]
+        let words = text.lowercased().split { !$0.isLetter }.map(String.init)
+        XCTAssertEqual(words.filter(anchors.contains), anchors)
+    }
+
+    @MainActor
+    func testInstalledEnglishModelStreamsACompleteTake() async throws {
+        let fixture = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathExtension("aiff")
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        try await makeFixture(
+            "Let's move the review to Thursday at three. [[slnc 1000]] " +
+            "I would like to walk down the road. [[slnc 1000]] " +
+            "Tomorrow the weather will be partly cloudy.", at: fixture
+        )
 
         var updates: [String] = []
         let result = try await LocalSpeech.transcribeFixture(fixture) { updates.append($0) }
@@ -51,7 +84,10 @@ final class SpeechFixtureTests: XCTestCase {
             let data = try XCTUnwrap(pcm.floatChannelData)
             var meterValues: [Float] = []
             let inputs = try feed.inputs(from: source, to: target) { meterValues.append($0) }
-            for index in 0..<20 {
+            // Queue three seconds at the normal 48 kHz tap cadence before
+            // allowing the first read, as during a cold model launch.
+            let chunks = Int(ceil(3 * rate / 1024))
+            for index in 0..<chunks {
                 for channel in 0..<channels {
                     data[channel].update(repeating: 0.1, count: 1024)
                 }
@@ -65,9 +101,9 @@ final class SpeechFixtureTests: XCTestCase {
                 XCTAssertEqual(input.buffer.format, target)
                 frames += Int(input.buffer.frameLength)
             }
-            XCTAssertEqual(meterValues.count, 20)
+            XCTAssertEqual(meterValues.count, chunks)
             XCTAssertTrue(meterValues.allSatisfy { (0.79...0.81).contains($0) })
-            XCTAssertEqual(Double(frames), 20 * 1024 * 16_000 / rate, accuracy: 1)
+            XCTAssertEqual(Double(frames), Double(chunks) * 1024 * 16_000 / rate, accuracy: 1)
         }
     }
 }

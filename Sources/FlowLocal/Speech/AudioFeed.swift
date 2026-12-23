@@ -6,7 +6,7 @@ import Synchronization
 /// A tap's buffer can be reused as soon as its callback returns. Only owned
 /// copies cross into the asynchronous reader. Overload fails the entire take
 /// instead of silently omitting part of a sentence.
-struct AudioFeed: Sendable {
+final class AudioFeed: Sendable {
     private enum Packet: Sendable {
         case audio(AnalyzerInput)
         case flush
@@ -14,13 +14,18 @@ struct AudioFeed: Sendable {
 
     private let stream: AsyncThrowingStream<Packet, Error>
     private let writer: AsyncThrowingStream<Packet, Error>.Continuation
+    private let receivedAudio = Atomic(false)
+    var hasAudio: Bool { receivedAudio.load(ordering: .acquiring) }
 
     init() {
-        (stream, writer) = AsyncThrowingStream.makeStream(bufferingPolicy: .bufferingOldest(32))
+        // Also holds the opening words while the model starts. At 48 kHz
+        // and 1,024 frames/tap this covers the three-second startup deadline
+        // plus the final flush. A slow reader cannot retain the whole take.
+        (stream, writer) = AsyncThrowingStream.makeStream(bufferingPolicy: .bufferingOldest(160))
     }
 
     func tap() -> AVAudioNodeTapBlock {
-        { buffer, _ in
+        { [self] buffer, _ in
             guard buffer.frameLength > 0 else { return }
             guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else {
                 writer.finish(throwing: SpeechFailure.audio)
@@ -30,18 +35,20 @@ struct AudioFeed: Sendable {
             let source = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
             let target = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
             for (input, output) in zip(source, target) {
-                guard let from = input.mData, let to = output.mData, input.mDataByteSize <= output.mDataByteSize else {
+                guard let from = input.mData, let to = output.mData, input.mDataByteSize >= output.mDataByteSize else {
                     writer.finish(throwing: SpeechFailure.audio)
                     return
                 }
-                memcpy(to, from, Int(input.mDataByteSize))
+                memcpy(to, from, Int(output.mDataByteSize))
             }
             append(copy)
         }
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
+        guard buffer.frameLength > 0 else { return }
         send(.audio(AnalyzerInput(buffer: buffer)))
+        receivedAudio.store(true, ordering: .releasing)
     }
 
     private func send(_ packet: Packet) {

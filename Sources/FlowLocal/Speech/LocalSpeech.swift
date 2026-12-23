@@ -26,7 +26,7 @@ enum SpeechFailure: LocalizedError {
 @MainActor
 final class LocalSpeech {
     private static let english = Locale(identifier: "en_CA")
-    private enum Phase { case idle, starting, listening, finishing, closed }
+    private enum Phase { case idle, listening, finishing, closed }
 
     private let engine: SpeechEngine
     private let feed = AudioFeed()
@@ -36,6 +36,7 @@ final class LocalSpeech {
     private var analyzer: SpeechAnalyzer?
     private var recognizer: SFSpeechRecognizer?
     private var recognition: SFSpeechRecognitionTask?
+    private var preparation: Task<Void, Never>?
     private var reader: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
     private var pendingStop: CheckedContinuation<String, Error>?
@@ -81,25 +82,24 @@ final class LocalSpeech {
         onLevel: @escaping (Float) -> Void,
         onFailure: @escaping (String) -> Void
     ) async throws {
+        try Task.checkCancellation()
         guard phase == .idle else { throw CancellationError() }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { throw SpeechFailure.microphone }
+        if engine == .legacy, SFSpeechRecognizer.authorizationStatus() != .authorized {
+            throw SpeechFailure.unavailable
+        }
         self.onText = onText
         self.onLevel = onLevel
         self.onFailure = onFailure
-        phase = .starting
         do {
             let audio = AVAudioEngine()
             let input = audio.inputNode
             let format = input.outputFormat(forBus: 0)
             guard format.channelCount > 0, format.sampleRate > 0 else { throw SpeechFailure.microphone }
-            try await prepare(source: format)
-            try Task.checkCancellation()
-            guard phase == .starting else { throw CancellationError() }
-            guard format == input.outputFormat(forBus: 0) else { throw SpeechFailure.audio }
             mic = audio
             input.installTap(onBus: 0, bufferSize: 1024, format: nil, block: feed.tap())
             routeObserver = NotificationCenter.default.addObserver(
-                forName: .AVAudioEngineConfigurationChange, object: audio, queue: .main
+                forName: .AVAudioEngineConfigurationChange, object: audio, queue: nil
             ) { [weak self] _ in
                 Task { @MainActor in
                     guard self?.phase == .listening else { return }
@@ -108,10 +108,33 @@ final class LocalSpeech {
             }
             audio.prepare()
             try audio.start()
-            phase = .listening
+            beginRecognition(source: format)
         } catch {
             cancel()
             throw error
+        }
+    }
+
+    /// Opening the microphone is the only synchronous part of a press.
+    /// The feed buffers audio even if release precedes model initialization.
+    private func beginRecognition(source: AVAudioFormat) {
+        phase = .listening
+        armDeadline()
+        preparation = Task { [weak self] in
+            guard let self, self.phase != .closed else { return }
+            do {
+                try await self.prepare(source: source)
+                if self.phase == .listening { self.deadline?.cancel() }
+            } catch { self.fail(error) }
+        }
+    }
+
+    private func armDeadline() {
+        deadline?.cancel()
+        deadline = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.fail(SpeechFailure.timeout)
         }
     }
 
@@ -123,12 +146,15 @@ final class LocalSpeech {
         switch engine {
         case .analyzer:
             guard let (module, target) = await Self.installedModule() else { throw SpeechFailure.unavailable }
-            guard phase == .starting else { throw CancellationError() }
+            guard phase != .closed else { throw CancellationError() }
             let inputs = try feed.inputs(from: source, to: target, level: meter)
             let session = SpeechAnalyzer(modules: [module], options: .init(priority: .userInitiated, modelRetention: .lingering))
             analyzer = session
             try await session.start(inputSequence: inputs)
-            guard phase == .starting else { throw CancellationError() }
+            guard phase != .closed else {
+                await session.cancelAndFinishNow()
+                throw CancellationError()
+            }
             reader = Task { [weak self] in
                 do {
                     for try await result in module.results {
@@ -174,24 +200,27 @@ final class LocalSpeech {
     }
 
     func stop() async throws -> String {
-        guard phase == .listening else {
-            if phase == .starting { cancel() }
-            throw CancellationError()
-        }
+        guard phase == .listening else { throw CancellationError() }
         phase = .finishing
         stopMic()
+        // A key tap can end before the first audio callback. The analyzer
+        // cannot finalize a stream with no sample times, so close it now.
+        guard feed.hasAudio else {
+            cancel()
+            return ""
+        }
         return try await withCheckedThrowingContinuation { continuation in
             pendingStop = continuation
             feed.finish()
-            deadline = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                self?.fail(SpeechFailure.timeout)
-            }
-            if let analyzer {
-                Task { [weak self] in
-                    do { try await analyzer.finalizeAndFinishThroughEndOfInput() }
-                    catch { self?.fail(error) }
-                }
+            armDeadline()
+            // Legacy ends when its reader reaches the sealed feed. Analyzer
+            // needs an explicit finish, and start must have returned first.
+            guard engine == .analyzer else { return }
+            Task { [weak self, preparation] in
+                await preparation?.value
+                guard self?.phase == .finishing, let analyzer = self?.analyzer else { return }
+                do { try await analyzer.finalizeAndFinishThroughEndOfInput() }
+                catch { self?.fail(error) }
             }
         }
     }
@@ -230,6 +259,8 @@ final class LocalSpeech {
         phase = .closed
         stopMic()
         deadline?.cancel()
+        preparation?.cancel()
+        preparation = nil
         reader?.cancel()
         if case .failure = result {
             feed.cancel()
@@ -249,25 +280,27 @@ final class LocalSpeech {
 
     /// Feed a local test recording through the same bounded stream, resampler,
     /// partial-result handling and release path, without opening a microphone.
-    static func transcribeFixture(_ file: URL, onText: @escaping (String) -> Void) async throws -> String {
+    static func transcribeFixture(
+        _ file: URL, realtime: Bool = true, onText: @escaping (String) -> Void
+    ) async throws -> String {
         guard file.isFileURL else { throw SpeechFailure.audio }
         let audio = try AVAudioFile(forReading: file)
         let format = audio.processingFormat
         let take = LocalSpeech(engine: .analyzer)
         defer { take.cancel() }
-        take.phase = .starting
         take.onText = onText
-        try await take.prepare(source: format)
-        take.phase = .listening
+        take.beginRecognition(source: format)
         while audio.framePosition < audio.length {
             guard take.phase == .listening,
-                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2048) else {
+                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: realtime ? 2048 : 8192) else {
                 throw SpeechFailure.interrupted
             }
             try audio.read(into: buffer)
             guard buffer.frameLength > 0 else { break }
             take.feed.append(buffer)
-            try await Task.sleep(for: .seconds(Double(buffer.frameLength) / format.sampleRate))
+            if realtime {
+                try await Task.sleep(for: .seconds(Double(buffer.frameLength) / format.sampleRate))
+            }
         }
         return try await take.stop()
     }
