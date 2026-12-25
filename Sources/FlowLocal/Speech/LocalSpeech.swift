@@ -111,6 +111,7 @@ final class LocalSpeech {
             let format = input.outputFormat(forBus: 0)
             guard format.channelCount > 0, format.sampleRate > 0 else { throw SpeechFailure.microphone }
             mic = audio
+            if engine == .analyzer { feed.primeAppleSpeech(format) }
             input.installTap(onBus: 0, bufferSize: 1024, format: nil, block: feed.tap())
             routeObserver = NotificationCenter.default.addObserver(
                 forName: .AVAudioEngineConfigurationChange, object: audio, queue: nil
@@ -322,6 +323,7 @@ final class LocalSpeech {
         let take = LocalSpeech(engine: engine)
         defer { take.cancel() }
         take.onText = onText
+        if engine == .analyzer { take.feed.primeAppleSpeech(format) }
         take.beginRecognition(source: format)
         let start = ContinuousClock.now
         var frames = 0

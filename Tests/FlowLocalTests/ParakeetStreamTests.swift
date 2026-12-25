@@ -5,6 +5,21 @@ import XCTest
 final class ParakeetStreamTests: XCTestCase {
     typealias Word = ParakeetStream.Word
 
+    func testShortSpeechCanRecoverWhenSilentPrefixMasksAWord() throws {
+        var stream = ParakeetStream()
+        let pcm = [Float](repeating: 0.12, count: 4_000) + [Float](repeating: 0, count: 1_000)
+        var lengths: [Int] = []
+        let recognize: ParakeetStream.Recognize = { samples in
+            lengths.append(samples.count)
+            return samples.first == 0 ? [] : [.init(text: " Yes.", sample: 0, probability: 1)]
+        }
+        _ = try pcm.withUnsafeBufferPointer {
+            try stream.append($0, preview: false, recognize: recognize)
+        }
+        XCTAssertEqual(try stream.finish(recognize: recognize), "Yes.")
+        XCTAssertEqual(lengths, [20_840, 8_840])
+    }
+
     func testStationaryFanAndDigitalSilenceDoNotPassTheGate() throws {
         var stream = ParakeetStream()
         let tone = (0..<48_000).map { Float(sin(2 * Double.pi * 110 * Double($0) / 16_000)) * 0.04 }

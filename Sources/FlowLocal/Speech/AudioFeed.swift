@@ -45,6 +45,18 @@ final class AudioFeed: Sendable {
         }
     }
 
+    /// Give Apple Speech an initial silent context when speech starts on
+    /// the very first frame. This packet alone never counts as microphone audio.
+    func primeAppleSpeech(_ format: AVAudioFormat) {
+        let frames = AVAudioFrameCount(format.sampleRate * 0.35)
+        guard frames > 0, let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return }
+        silence.frameLength = frames
+        for channel in UnsafeMutableAudioBufferListPointer(silence.mutableAudioBufferList) {
+            if let data = channel.mData { memset(data, 0, Int(channel.mDataByteSize)) }
+        }
+        send(.audio(AnalyzerInput(buffer: silence)))
+    }
+
     func append(_ buffer: AVAudioPCMBuffer) {
         guard buffer.frameLength > 0 else { return }
         send(.audio(AnalyzerInput(buffer: buffer)))

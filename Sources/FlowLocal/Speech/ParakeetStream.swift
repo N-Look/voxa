@@ -127,7 +127,18 @@ struct ParakeetStream {
 
     private func decode(_ audio: [Float], _ recognize: Recognize, padding: Int = 0) throws -> [Word] {
         guard Self.hasVariation(audio) else { return carry }
-        let tokens = try recognize(padding == 0 ? audio : audio + repeatElement(Float.zero, count: padding))
+        let padded = padding == 0 ? audio : audio + repeatElement(Float.zero, count: padding)
+        let tokens: [ParakeetModel.Token]
+        if audio.count < 2 * ParakeetModel.rate {
+            // The first word of a brief hold can start at frame zero. Add
+            // leading context in memory. This window is too short to have
+            // an overlap, so its token times are not used for stitching.
+            let lead = [Float](repeating: 0, count: 12_000)
+            let short = try recognize(lead + padded)
+            tokens = short.isEmpty && padding > 0 ? try recognize(padded) : short
+        } else {
+            tokens = try recognize(padded)
+        }
         var words: [Word] = []
         for token in tokens {
             let piece = token.text.trimmingCharacters(in: .whitespacesAndNewlines)
