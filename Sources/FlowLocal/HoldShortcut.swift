@@ -48,6 +48,8 @@ enum Shortcut: String, CaseIterable, Identifiable {
 @MainActor
 final class HoldShortcut {
     private static let signature: OSType = 0x464C4F57 // FLOW
+    private static var nextID: UInt32 = 0
+    static let handsFreeModifiers = controlKey | optionKey | shiftKey
     private var handler: EventHandlerRef?
     private var hotKey: EventHotKeyRef?
     private var token: UInt32 = 0
@@ -79,18 +81,32 @@ final class HoldShortcut {
     }
 
     func bind(_ shortcut: Shortcut) -> Bool {
-        guard handler != nil, !held else { return false }
         if shortcut == selected { return true }
+        guard register(shortcut.key, modifiers: shortcut.modifiers) else { return false }
+        selected = shortcut
+        return true
+    }
+
+    func bindHandsFree() -> Bool {
+        register(kVK_Space, modifiers: Self.handsFreeModifiers)
+    }
+
+    func bindEscape(modifiers: Int) -> Bool {
+        register(kVK_Escape, modifiers: modifiers)
+    }
+
+    private func register(_ code: Int, modifiers: Int) -> Bool {
+        guard handler != nil, !held else { return false }
         var next: EventHotKeyRef?
-        let id = EventHotKeyID(signature: Self.signature, id: token &+ 1)
-        guard RegisterEventHotKey(UInt32(shortcut.key), UInt32(shortcut.modifiers), id,
+        Self.nextID &+= 1
+        let id = EventHotKeyID(signature: Self.signature, id: Self.nextID)
+        guard RegisterEventHotKey(UInt32(code), UInt32(modifiers), id,
             GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &next) == noErr else {
             return false
         }
         if let hotKey { UnregisterEventHotKey(hotKey) }
         hotKey = next
         token = id.id
-        selected = shortcut
         return true
     }
 
@@ -98,13 +114,18 @@ final class HoldShortcut {
         held = false
     }
 
-    func close() {
+    func unbind() {
         reset()
         if let hotKey { UnregisterEventHotKey(hotKey) }
+        hotKey = nil
+        token = 0
+        selected = nil
+    }
+
+    func close() {
+        unbind()
         if let handler { RemoveEventHandler(handler) }
         handler = nil
-        hotKey = nil
-        selected = nil
     }
 
     /// Registered hotkeys arrive as their own press and release events. The

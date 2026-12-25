@@ -13,7 +13,7 @@
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>LSUIElement</key><true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Flow Local uses the microphone while you hold the dictation shortcut. Speech is processed on this Mac.</string>
+    <string>Flow Local uses the microphone during dictation you start with a shortcut. Speech is processed on this Mac.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Flow Local needs permission to use the older on-device English recognizer. Audio stays on this Mac.</string>
 </dict>

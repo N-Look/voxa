@@ -15,12 +15,13 @@ enum SpeechEngine: String, Sendable {
 }
 
 enum SpeechFailure: LocalizedError {
-    case unavailable, microphone, audio, overrun, interrupted, timeout
+    case unavailable, microphone, missingInput, audio, overrun, interrupted, timeout
 
     var errorDescription: String? {
         switch self {
         case .unavailable: "On-device English recognition is unavailable."
         case .microphone: "Check microphone access and the selected input device."
+        case .missingInput: "Selected microphone unavailable. Choose another input in Flow Local."
         case .audio: "The microphone or audio format changed."
         case .overrun: "Dictation fell behind. Check the available text."
         case .interrupted: "Local speech recognition stopped unexpectedly."
@@ -37,6 +38,7 @@ final class LocalSpeech {
     private enum Phase { case idle, listening, finishing, closed }
 
     private let engine: SpeechEngine
+    private let microphoneUID: String
     private let feed = AudioFeed()
     private var phase = Phase.idle
     private var mic: AVAudioEngine?
@@ -53,8 +55,9 @@ final class LocalSpeech {
     private var onFailure: ((String) -> Void)?
     private(set) var settledText = ""
 
-    init(engine: SpeechEngine) {
+    init(engine: SpeechEngine, microphoneUID: String = "") {
         self.engine = engine
+        self.microphoneUID = microphoneUID
     }
 
     /// On some systems AssetInventory reports "supported" even when shared
@@ -102,6 +105,9 @@ final class LocalSpeech {
         do {
             let audio = AVAudioEngine()
             let input = audio.inputNode
+            try Microphone.select(microphoneUID, input: input)
+            let hardware = input.inputFormat(forBus: 0)
+            guard hardware.channelCount > 0, hardware.sampleRate > 0 else { throw SpeechFailure.microphone }
             let format = input.outputFormat(forBus: 0)
             guard format.channelCount > 0, format.sampleRate > 0 else { throw SpeechFailure.microphone }
             mic = audio
@@ -307,6 +313,7 @@ final class LocalSpeech {
     /// partial-result handling and release path, without opening a microphone.
     static func transcribeFixture(
         _ file: URL, engine: SpeechEngine = .analyzer, realtime: Bool = true,
+        repetitions: Int = 1, onRelease: () -> Void = {},
         onText: @escaping (String) -> Void
     ) async throws -> String {
         guard file.isFileURL else { throw SpeechFailure.audio }
@@ -316,18 +323,26 @@ final class LocalSpeech {
         defer { take.cancel() }
         take.onText = onText
         take.beginRecognition(source: format)
-        while audio.framePosition < audio.length {
-            guard take.phase == .listening,
-                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: realtime ? 2048 : 8192) else {
-                throw SpeechFailure.interrupted
-            }
-            try audio.read(into: buffer)
-            guard buffer.frameLength > 0 else { break }
-            take.feed.append(buffer)
-            if realtime {
-                try await Task.sleep(for: .seconds(Double(buffer.frameLength) / format.sampleRate))
+        let start = ContinuousClock.now
+        var frames = 0
+        for _ in 0..<max(1, repetitions) {
+            audio.framePosition = 0
+            while audio.framePosition < audio.length {
+                guard take.phase == .listening,
+                      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: realtime ? 2048 : 8192) else {
+                    throw SpeechFailure.interrupted
+                }
+                try audio.read(into: buffer)
+                guard buffer.frameLength > 0 else { break }
+                take.feed.append(buffer)
+                if realtime {
+                    frames += Int(buffer.frameLength)
+                    try await Task.sleep(until: start + .seconds(Double(frames) / format.sampleRate),
+                                         clock: .continuous)
+                }
             }
         }
+        onRelease()
         return try await take.stop()
     }
 }

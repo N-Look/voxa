@@ -35,7 +35,7 @@ final class PreviewPanel {
         panel.orderFrontRegardless()
     }
 
-    func listening() { meter.state = .listening }
+    func listening(handsFree: Bool) { meter.state = handsFree ? .handsFree : .listening }
     func move(to screen: NSScreen?) {
         guard let screen, screen != self.screen else { return }
         self.screen = screen
@@ -118,6 +118,7 @@ private final class MicrophoneView: Surface {
         case sample = "Example"
         case preparing = "Starting…"
         case listening = "Listening"
+        case handsFree = "Hands-free"
         case finishing = "Finishing…"
     }
 
@@ -136,7 +137,7 @@ private final class MicrophoneView: Surface {
     }
 
     func sample(_ value: Float) {
-        guard state == .listening || state == .sample, value.isFinite,
+        guard state == .listening || state == .handsFree || state == .sample, value.isFinite,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         samples.removeFirst()
         samples.append(CGFloat(min(1, max(0, value))))
@@ -144,7 +145,7 @@ private final class MicrophoneView: Surface {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let active = state == .listening || state == .sample
+        let active = state == .listening || state == .handsFree || state == .sample
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let label = state.rawValue as NSString
         let attrs: [NSAttributedString.Key: Any] = [
