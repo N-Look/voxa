@@ -3,7 +3,7 @@ import Foundation
 import Speech
 
 enum SpeechEngine: String, Sendable {
-    case analyzer, legacy
+    case analyzer, legacy, parakeet
 }
 
 enum SpeechFailure: LocalizedError {
@@ -144,6 +144,23 @@ final class LocalSpeech {
             self?.onLevel?(level)
         }
         switch engine {
+        case .parakeet:
+            guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(ParakeetModel.rate),
+                                             channels: 1) else { throw SpeechFailure.audio }
+            let inputs = try feed.inputs(from: source, to: format, level: meter)
+            reader = Task { [weak self] in
+                do {
+                    let final = try await ParakeetService.shared.transcribe(inputs: inputs) { [weak self] text, settled in
+                        guard let self, self.phase != .closed else { return }
+                        self.settledText = settled
+                        self.onText?(text)
+                    }
+                    guard let self, self.phase != .closed else { return }
+                    self.settledText = final
+                    if !final.isEmpty { self.onText?(final) }
+                    self.complete()
+                } catch { self?.fail(error) }
+            }
         case .analyzer:
             guard let (module, target) = await Self.installedModule() else { throw SpeechFailure.unavailable }
             guard phase != .closed else { throw CancellationError() }
@@ -281,12 +298,13 @@ final class LocalSpeech {
     /// Feed a local test recording through the same bounded stream, resampler,
     /// partial-result handling and release path, without opening a microphone.
     static func transcribeFixture(
-        _ file: URL, realtime: Bool = true, onText: @escaping (String) -> Void
+        _ file: URL, engine: SpeechEngine = .analyzer, realtime: Bool = true,
+        onText: @escaping (String) -> Void
     ) async throws -> String {
         guard file.isFileURL else { throw SpeechFailure.audio }
         let audio = try AVAudioFile(forReading: file)
         let format = audio.processingFormat
-        let take = LocalSpeech(engine: .analyzer)
+        let take = LocalSpeech(engine: engine)
         defer { take.cancel() }
         take.onText = onText
         take.beginRecognition(source: format)

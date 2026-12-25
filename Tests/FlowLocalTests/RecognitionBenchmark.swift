@@ -38,6 +38,8 @@ final class RecognitionBenchmark: XCTestCase {
         let rows = try String(contentsOf: root.appendingPathComponent("references.tsv"), encoding: .utf8)
             .split(separator: "\n")
         let mode = env["FLOW_BENCHMARK_ENGINE"] ?? "apple"
+        let engine: SpeechEngine = mode == "parakeet" ? .parakeet : .analyzer
+        if engine == .parakeet { try await ParakeetService.shared.prepare(at: ParakeetTests.directory) }
         var errors = 0, count = 0, failures = 0, exact = 0
         var seconds = 0.0
         let start = ContinuousClock.now
@@ -50,7 +52,7 @@ final class RecognitionBenchmark: XCTestCase {
             let reference = Self.words(String(columns[1]))
             count += reference.count
             do {
-                let text = try await LocalSpeech.transcribeFixture(url, realtime: false) { _ in }
+                let text = try await LocalSpeech.transcribeFixture(url, engine: engine, realtime: false) { _ in }
                 let score = Self.distance(reference, Self.words(text))
                 errors += score
                 if score == 0 { exact += 1 }

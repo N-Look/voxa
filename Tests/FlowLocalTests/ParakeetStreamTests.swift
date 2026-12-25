@@ -1,0 +1,98 @@
+import AVFoundation
+import XCTest
+@testable import FlowLocal
+
+final class ParakeetStreamTests: XCTestCase {
+    typealias Word = ParakeetStream.Word
+
+    func testStationaryFanAndDigitalSilenceDoNotPassTheGate() throws {
+        var stream = ParakeetStream()
+        let tone = (0..<48_000).map { Float(sin(2 * Double.pi * 110 * Double($0) / 16_000)) * 0.04 }
+        XCTAssertFalse(ParakeetStream.hasVariation(tone))
+        XCTAssertFalse(ParakeetStream.hasVariation([Float](repeating: 0, count: 16_000)))
+        XCTAssertTrue(ParakeetStream.hasVariation(tone.map { $0 * 0.001 } + [Float](repeating: 0, count: 2_000)))
+        let unexpected: ParakeetStream.Recognize = { _ in XCTFail("Stationary tone reached the decoder"); return [] }
+        try tone.withUnsafeBufferPointer { samples in
+            XCTAssertNil(try stream.append(samples, preview: true, recognize: unexpected))
+        }
+        XCTAssertEqual(try stream.finish(recognize: unexpected), "")
+    }
+
+    func testRepeatedWordsInOverlapAreKeptOncePerUtterance() {
+        let previous = [Word(text: "very", sample: 12_800), Word(text: "very", sample: 19_200),
+                        Word(text: "very", sample: 25_600), Word(text: "good.", sample: 30_720)]
+        let current = [Word(text: "Very", sample: 20_480), Word(text: "very", sample: 25_600),
+                       Word(text: "good", sample: 32_000), Word(text: "idea.", sample: 41_000)]
+        XCTAssertEqual(ParakeetStream.stitch(previous: previous, current: current).map(\.text),
+                       ["very", "very", "very", "good", "idea."])
+        XCTAssertEqual(ParakeetStream.stitch(previous: previous, current: []), previous)
+        let later = [Word(text: "good.", sample: 56_000)]
+        XCTAssertEqual(ParakeetStream.stitch(previous: previous, current: later), previous + later)
+    }
+
+    func testThirtyMinutesWithNoPausesOrLostBoundaryWords() throws {
+        let duration = 1_800 * ParakeetModel.rate
+        let interval = 5_120
+        let pcm = (0..<13_477).map { Float($0 % 1_280) / 3_000 }
+        var stream = ParakeetStream()
+        var round = 0
+        let decode: ParakeetStream.Recognize = { samples in
+            let base = round * ParakeetStream.advance
+            round += 1
+            let end = min(duration, base + samples.count)
+            let first = (base + interval - 1) / interval
+            // Each window sees the same words with a little timing jitter.
+            return stride(from: first * interval, to: end, by: interval).map { position in
+                let offset = position - base + (round.isMultiple(of: 2) ? 0 : 640)
+                return ParakeetModel.Token(text: " w\(position / interval)", sample: offset, probability: 1)
+            }
+        }
+        for base in stride(from: 0, to: duration, by: pcm.count) {
+            try pcm.withUnsafeBufferPointer { data in
+                let input = UnsafeBufferPointer(rebasing: data.prefix(duration - base))
+                _ = try stream.append(input, preview: false, recognize: decode)
+                XCTAssertLessThan(stream.samples.count, ParakeetModel.capacity)
+            }
+        }
+        let result = try stream.finish(recognize: decode)
+        let expected = stride(from: 0, to: duration, by: interval).map { "w\($0 / interval)" }
+        XCTAssertEqual(result.split(separator: " ").map(String.init), expected)
+    }
+
+    func testRealDecoderOnLongRepeatedSpeech() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["FLOW_PARAKEET_TEST"] == "1")
+        let model = try ParakeetModel(directory: ParakeetTests.directory)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/say")
+        process.arguments = ["-o", file.path, "--data-format=LEI16@16000", "-v", "Samantha", "-r", "195",
+            "Yesterday I walked through the garden and found a little yellow bird. " +
+            "Tomorrow we should take a train to the city. " +
+            "Please send the invitation to the meeting on Thursday."]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        let audio = try AVAudioFile(forReading: file)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: audio.processingFormat,
+                                                   frameCapacity: AVAudioFrameCount(audio.length)))
+        try audio.read(into: buffer)
+        let samples = UnsafeBufferPointer(start: try XCTUnwrap(buffer.floatChannelData)[0],
+                                          count: Int(buffer.frameLength))
+        let long = ProcessInfo.processInfo.environment["FLOW_LONG_TEST"] == "1"
+        let count = long ? Int(ceil(1_800 * 16_000 / Double(samples.count))) : 5
+        var stream = ParakeetStream()
+        for _ in 0..<count {
+            _ = try stream.append(samples, preview: false, recognize: model.recognize)
+        }
+        let text = try stream.finish(recognize: model.recognize)
+        let anchors = ["yesterday", "garden", "bird", "tomorrow", "train", "city", "invitation", "thursday"]
+        let actual = RecognitionBenchmark.words(text).filter(anchors.contains)
+        let expected = Array(repeating: anchors, count: count).flatMap { $0 }
+        let errors = RecognitionBenchmark.distance(expected, actual)
+        print("Continuous speech seconds=\(count * samples.count / 16000) anchors=\(expected.count) errors=\(errors)")
+        XCTAssertEqual(actual.first, anchors.first)
+        XCTAssertEqual(actual.last, anchors.last)
+        XCTAssertEqual(errors, 0)
+    }
+}
