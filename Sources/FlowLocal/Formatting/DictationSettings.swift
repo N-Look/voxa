@@ -84,6 +84,7 @@ struct Vocabulary {
         "chat gpt": "ChatGPT", "git hub": "GitHub", "open ai": "OpenAI", "swift ui": "SwiftUI",
         "mac os": "macOS", "type script": "TypeScript", "java script": "JavaScript",
         "whisper flow": "Wispr Flow", "wisprflow": "Wispr Flow", "perikeet": "Parakeet",
+        "whisperflow": "Wispr Flow", "wisperflow": "Wispr Flow",
         "x code": "Xcode", "vs code": "VS Code"
     ]
 

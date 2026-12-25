@@ -61,6 +61,11 @@ enum Backtrack {
                                        trailing: end == source.length,
                                        hasPause: following.first(where: { !$0.isWhitespace })?.isPunctuation == true)
             else { result += original; continue }
+            if let substituted = substituteValue(in: result, keeping: revised, replacement: after) {
+                result = substituted
+                cursor = end
+                continue
+            }
             result = revised
             cursor += following.utf16.count - after.utf16.count
             let previousEnd = revised.last(where: { !$0.isWhitespace })
@@ -73,6 +78,29 @@ enum Backtrack {
             }
         }
         return result + source.substring(from: cursor)
+    }
+
+    /// If only a value was restated, keep its existing qualifiers.
+    /// "Tuesday at three, actually no, Thursday" retains "at three".
+    private static func substituteValue(in original: String, keeping prefix: String,
+                                        replacement: Substring) -> String? {
+        guard replacement.utf16.count <= 80 else { return nil }
+        let right = String(replacement) as NSString
+        guard let match = token.firstMatch(in: right as String, range: NSRange(location: 0, length: right.length)),
+              match.range.location == 0 else { return nil }
+        let punctuation = right.substring(from: NSMaxRange(match.range))
+        guard punctuation.trimmingCharacters(in: trim).isEmpty else { return nil }
+
+        let removed = String(original.dropFirst(prefix.count)).trimmingCharacters(in: trim)
+        let word = right.substring(with: match.range)
+        guard let category = words(word).first?.category,
+              words(removed).first?.category == category,
+              let prior = token.firstMatch(in: removed, range: NSRange(removed.startIndex..., in: removed))
+        else { return nil }
+        let suffix = (removed as NSString).substring(from: NSMaxRange(prior.range))
+        guard suffix.first == " ", !suffix.contains(where: { ",;.!?".contains($0) }) else { return nil }
+        let value = removed.first?.isUppercase == true ? word.prefix(1).uppercased() + word.dropFirst() : word
+        return prefix + value + suffix + punctuation
     }
 
     /// Return only the prefix to keep. The caller reuses the original right
@@ -95,7 +123,8 @@ enum Backtrack {
                                   "write","literal","mean","spell","is","was","can","could","to"].contains(tail.value)
         else { return nil }
         if marker.hasPrefix("actually") && !paused &&
-            ["there's","there","are","were","has","have","had","it's","that's","be","with","and"].contains(tail.value) {
+            ["there's","there","are","were","has","have","had","it's","that's","be","with","and",
+             "make","makes","made","get","got","see","found","want","wanting"].contains(tail.value) {
             return nil
         }
         if !paused && !hasPause && scratch && !new.isEmpty { return nil }
