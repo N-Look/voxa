@@ -144,10 +144,10 @@ final class LocalSpeech {
         }
     }
 
-    private func armDeadline() {
+    private func armDeadline(after timeout: Duration = .seconds(3)) {
         deadline?.cancel()
         deadline = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            do { try await Task.sleep(for: timeout) } catch { return }
             guard !Task.isCancelled else { return }
             self?.fail(SpeechFailure.timeout)
         }
@@ -244,7 +244,10 @@ final class LocalSpeech {
         return try await withCheckedThrowingContinuation { continuation in
             pendingStop = continuation
             feed.finish()
-            armDeadline()
+            // Under sustained load Apple's finalization can outlast the
+            // startup watchdog. Capture has stopped. A result still completes
+            // immediately, and cancellation or a changed target blocks paste.
+            armDeadline(after: .seconds(engine == .analyzer ? 8 : 3))
             // Legacy ends when its reader reaches the sealed feed. Analyzer
             // needs an explicit finish, and start must have returned first.
             guard engine == .analyzer else { return }
