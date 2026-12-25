@@ -4,7 +4,6 @@ import Speech
 import SwiftUI
 
 extension LocalSpeech: SpeechSession {}
-extension Destination: InsertionTarget {}
 
 @main
 @MainActor
@@ -19,15 +18,16 @@ enum FlowLocalMain {
 }
 
 @MainActor
-final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObject {
-    private let coordinator = HoldCoordinator<Destination>()
+final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, ObservableObject {
+    private let coordinator = HoldCoordinator<EditorTarget>()
+    weak var practice: PracticeTextView?
     private let key = HoldShortcut()
     private let toggleKey = HoldShortcut()
     private let escape = HoldShortcut()
     private let chordEscape = HoldShortcut()
     private var latched = false
     private let panel = PreviewPanel()
-    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var preferences: NSWindow?
     private var dismiss: Task<Void, Never>?
     private var sampleTimer: Task<Void, Never>?
@@ -240,9 +240,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
         coordinator.press(speech: speech, formatter: runningSample ? nil : formatter) { [weak self] in
             guard let originalPID, NSWorkspace.shared.frontmostApplication?.processIdentifier == originalPID
             else { return (nil, "The active app changed.") }
+            if originalPID == getpid(), let editor = self?.practice, let target = PracticeInsertion(editor) {
+                self?.panel.move(to: editor.window?.screen)
+                return (.practice(target), nil)
+            }
             let destination = Destination.capture()
             self?.panel.move(to: destination.target?.screen)
-            return (destination.target, destination.problem)
+            return (destination.target.map(EditorTarget.external), destination.problem)
         }
     }
 
@@ -352,6 +356,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
         if preferences == nil {
             let content = NSHostingController(rootView: SettingsView(app: self))
             let window = NSWindow(contentViewController: content)
+            window.delegate = self
             window.title = "Flow Local"
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
@@ -364,6 +369,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
         UserDefaults.standard.set(true, forKey: "seenSetup")
         NSApp.activate(ignoringOtherApps: true)
         preferences?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        practice?.clear()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

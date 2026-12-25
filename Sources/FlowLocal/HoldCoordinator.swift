@@ -18,7 +18,7 @@ enum InsertionResult {
 }
 
 @MainActor
-protocol InsertionTarget: AnyObject {
+protocol InsertionTarget {
     /// Respect cancellation before writing and finish any clipboard cleanup before returning.
     func insert(_ text: String) async -> InsertionResult
     func rebase(after previous: Self)

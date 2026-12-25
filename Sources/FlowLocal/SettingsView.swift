@@ -1,135 +1,73 @@
 import SwiftUI
 
+enum SettingsPage: String, CaseIterable {
+    case dictation = "Dictation", style = "Writing style", words = "Dictionary"
+    case snippets = "Snippets", audio = "Audio & access"
+
+    var symbol: String {
+        switch self {
+        case .dictation: "waveform"
+        case .style: "textformat"
+        case .words: "character.book.closed"
+        case .snippets: "text.quote"
+        case .audio: "slider.horizontal.3"
+        }
+    }
+}
+
+extension Color {
+    static let flowAccent = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.37, green: 0.83, blue: 0.70, alpha: 1)
+            : NSColor(srgbRed: 0.04, green: 0.43, blue: 0.35, alpha: 1)
+    })
+    static let surface = Color(nsColor: .controlBackgroundColor)
+}
+
 struct SettingsView: View {
     @ObservedObject var app: AppController
-    private let accent = Color(red: 0.06, green: 0.48, blue: 0.40)
+    @State private var page: SettingsPage
+
+    init(app: AppController, initialPage: SettingsPage? = nil) {
+        self.app = app
+        _page = State(initialValue: initialPage ?? (app.mic == .authorized ? .dictation : .audio))
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 12) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable().frame(width: 62, height: 62)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Flow Local").font(.system(size: 25, weight: .semibold))
-                    HStack(spacing: 5) {
-                        Image(systemName: "lock.fill").font(.caption)
-                        Text("English (Canada) · On this Mac")
-                    }
-                    .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(action: app.showSample) {
-                    Label("Preview", systemImage: "waveform")
-                }
-                .help("Show a sample transcript without using your microphone")
-                .disabled(app.busy)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Hold to talk").font(.headline)
-                    Spacer()
-                    Picker("Shortcut", selection: Binding(get: { app.shortcut }, set: app.chooseShortcut)) {
-                        ForEach(Shortcut.allCases) { choice in
-                            Text(choice.label).tag(choice)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 145)
-                    .disabled(app.busy)
-                }
-                Text(app.shortcutError ?? app.shortcut.hint)
-                    .font(.callout)
-                    .foregroundStyle(app.shortcutError == nil ? Color.secondary : Color.orange)
-                if ParakeetService.bundledModel != nil {
-                    HStack {
-                        Text("Speech model").font(.headline)
-                        Spacer()
-                        Picker("Speech model", selection: Binding(get: { app.preferParakeet },
-                                                                  set: app.selectParakeet)) {
-                            Text("Parakeet v2").tag(true)
-                            Text("Apple Speech").tag(false)
-                        }
-                        .labelsHidden()
-                        .frame(width: 145)
-                        .disabled(app.busy || app.probing)
-                    }
-                    if let issue = app.modelIssue {
-                        Text(issue).foregroundStyle(.orange)
-                        Button("Retry Parakeet", action: app.checkEngine)
-                    }
-                }
-                Divider().padding(.vertical, 4)
-                Text("Hold the shortcut while speaking. Release to paste, fix any mistakes where you’re typing, then hold again to continue.")
-                    .fixedSize(horizontal: false, vertical: true)
-                    .lineSpacing(2)
-            }
-            .padding(16)
-            .background(.background, in: RoundedRectangle(cornerRadius: 15))
-
-            VStack(alignment: .leading, spacing: 14) {
-                permission(symbol: "mic.fill", title: "Microphone",
-                    detail: "Listens only while you hold the shortcut.",
-                    allowed: app.mic == .authorized,
-                    button: app.mic == .notDetermined ? "Allow" : "Settings", action: app.requestMic)
-                if app.engine == .legacy {
-                    Divider()
-                    permission(symbol: "waveform", title: "Speech Recognition",
-                        detail: "Required for the built-in fallback recognizer.",
-                        allowed: app.speech == .authorized,
-                        button: app.speech == .notDetermined ? "Allow" : "Settings", action: app.requestSpeech)
-                }
-                Divider()
-                permission(symbol: "text.cursor", title: "Accessibility",
-                    detail: "Allows insertion. Editors like Codex use a temporary local clipboard paste.",
-                    allowed: app.accessibility, button: "Settings", action: app.requestAccessibility)
-                if app.accessibility && app.bound {
-                    Divider()
-                    HStack(spacing: 12) {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.system(size: 17, weight: .medium))
-                            .frame(width: 24)
-                            .foregroundStyle(.secondary)
-                        Text(app.testNextHold
-                             ? "Click a field and use your shortcut within 60 seconds to paste “Flow Local test”."
-                             : "Try the next hold with sample text and no microphone.")
-                            .font(.callout)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button(app.testNextHold ? "Cancel Test" : "Test Paste", action: app.toggleTest)
-                            .disabled(app.busy)
-                    }
-                }
-            }
-            .padding(.horizontal, 4)
-
+        HStack(spacing: 0) {
+            sidebar
             Divider()
-            HStack(spacing: 8) {
-                if app.probing {
-                    ProgressView().controlSize(.small)
-                    Text("Checking on-device speech…")
-                } else if app.engine == nil {
-                    Text("No local English model available.")
-                    Button("Retry", action: app.checkEngine)
-                } else if app.ready {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    Text(app.accessibility ? "Ready in the menu bar" : "Ready in copy-only mode")
-                } else {
-                    Text(app.bound ? "Allow access above to start dictating." : "Choose an available shortcut.")
-                        .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(page.rawValue).font(.system(size: 25, weight: .semibold))
+                    Spacer()
+                    if page == .dictation {
+                        Button(action: app.showSample) {
+                            Label("Show preview", systemImage: "waveform")
+                        }
+                        .disabled(app.busy)
+                        .help("Show an example of the live transcript without using the mic")
+                    }
                 }
-                Spacer()
-                Button("Done") { NSApp.keyWindow?.close() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(accent)
-                    .keyboardShortcut(.defaultAction)
+                .padding(.bottom, 20)
+                switch page {
+                case .dictation: home
+                case .style: StylePage(app: app)
+                case .words: VocabularyPage(app: app, kind: .word)
+                case .snippets: VocabularyPage(app: app, kind: .snippet)
+                case .audio: AudioPage(app: app)
+                }
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 30)
+            .padding(.top, 34)
+            .padding(.bottom, 23)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color(nsColor: .windowBackgroundColor))
         }
-        .padding(.horizontal, 26)
-        .padding(.top, 31)
-        .padding(.bottom, 22)
-        .frame(width: 464)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 826, height: 584)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .tint(.flowAccent)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             app.refreshPermissions()
         }
@@ -141,27 +79,188 @@ struct SettingsView: View {
         }
     }
 
-    private func permission(symbol: String, title: String, detail: String, allowed: Bool,
-                            button: String, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .medium))
-                .frame(width: 24)
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline)
-                Text(detail).font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 38, height: 38)
+                Text("Flow Local").font(.system(size: 17, weight: .semibold))
+            }
+            .padding(.horizontal, 4)
+            .padding(.bottom, 19)
+            ForEach(SettingsPage.allCases, id: \.self) { destination in
+                if destination == .audio { Divider().padding(.horizontal, 9).padding(.vertical, 8) }
+                Button {
+                    page = destination
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: destination.symbol)
+                            .font(.system(size: 15, weight: .medium)).frame(width: 20)
+                        Text(destination.rawValue).font(.system(size: 13, weight: .medium))
+                            .lineLimit(1).minimumScaleFactor(0.90)
+                        Spacer(minLength: 0)
+                        if destination == .audio && (!app.accessibility || !app.ready) && !app.probing {
+                            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                        }
+                    }
+                    .frame(height: 36).padding(.horizontal, 11)
+                    .foregroundStyle(page == destination ? Color.flowAccent : .primary)
+                    .contentShape(Rectangle())
+                    .background(page == destination ? Color.flowAccent.opacity(0.12) : .clear,
+                                in: RoundedRectangle(cornerRadius: 9))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(page == destination ? .isSelected : [])
             }
             Spacer()
-            if allowed {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .font(.title3)
-                    .accessibilityLabel("Allowed")
-            } else {
-                Button(button, action: action)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 7) {
+                    Circle().fill(app.ready ? Color.flowAccent : Color.orange).frame(width: 8, height: 8)
+                    Text(status).font(.system(size: 12, weight: .medium))
+                }
+                Text(app.engine?.label ?? "English").font(.callout).foregroundStyle(.secondary)
+            }
+            .padding(.bottom, 9).padding(.leading, 11)
+            Divider().padding(.horizontal, 9)
+            Label("On this Mac", systemImage: "lock.fill")
+                .font(.callout).foregroundStyle(.secondary)
+                .padding(.leading, 11).padding(.top, 10)
+        }
+        .padding(.top, 41)
+        .padding(.bottom, 24)
+        .padding(.horizontal, 13)
+        .frame(width: 198)
+        .background(Color.primary.opacity(0.035))
+    }
+
+    private var status: String {
+        if app.busy { return "Dictating" }
+        if app.ready { return app.accessibility ? "Ready" : "Copy only" }
+        return app.probing ? "Preparing…" : "Check setup"
+    }
+
+    private var home: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            ShortcutBanner(shortcut: app.shortcut)
+            VStack(spacing: 0) {
+                SettingRow("Keyboard shortcut", detail: app.shortcutError ?? app.shortcut.hint) {
+                    Picker("Hold to talk", selection: Binding(get: { app.shortcut }, set: app.chooseShortcut)) {
+                        ForEach(Shortcut.allCases) { choice in Text(choice.label).tag(choice) }
+                    }.labelsHidden().frame(width: 136).disabled(app.busy)
+                }
+                Divider()
+                SettingRow("Hands-free", detail: app.handsFreeError ?? "Press ⌃ ⌥ ⇧ Space once to start and again to paste.") {
+                    Toggle("Hands-free", isOn: Binding(get: { app.handsFreeEnabled }, set: app.allowHandsFree))
+                        .flowSwitch().disabled(app.busy)
+                }
+            }
+            .flowGroup()
+
+            if !app.ready || !app.accessibility || app.modelIssue != nil || app.testNextHold {
+                HStack(spacing: 10) {
+                    Image(systemName: "info.circle").foregroundStyle(Color.flowAccent)
+                    Text(setupInformation).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Audio & access") { page = .audio }
+                }.frame(minHeight: 32)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Try it here").font(.headline)
+                    Spacer()
+                    Button("Clear") { app.practice?.clear() }.buttonStyle(.link)
+                }
+                PracticeEditor(app: app)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.surface, in: RoundedRectangle(cornerRadius: 11))
+                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(.primary.opacity(0.12)))
+                Text("Edit the text, then dictate again at your cursor. This field clears when you leave.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private var setupInformation: String {
+        if app.testNextHold { return "The next hold uses sample text with the mic off." }
+        if let error = app.modelIssue { return error }
+        if !app.ready { return app.probing ? "Preparing on-device speech…" : "Finish setup to start dictating." }
+        return "Enable Accessibility to paste into other apps."
+    }
+}
+
+struct SettingRow<Controls: View>: View {
+    let title: String
+    let detail: String?
+    let controls: Controls
+
+    init(_ title: String, detail: String? = nil, @ViewBuilder controls: () -> Controls) {
+        self.title = title
+        self.detail = detail
+        self.controls = controls()
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.system(size: 13, weight: .medium))
+                if let detail {
+                    Text(detail).font(.callout).foregroundStyle(.secondary)
+                        .lineSpacing(1.5).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 4)
+            controls
+        }.padding(.vertical, detail == nil ? 9 : 12)
+    }
+}
+
+extension View {
+    func flowGroup() -> some View {
+        self.padding(.horizontal, 16)
+            .background(Color.surface.opacity(0.75), in: RoundedRectangle(cornerRadius: 13))
+            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.08)))
+    }
+
+    func flowSwitch() -> some View {
+        self.labelsHidden().toggleStyle(.switch).controlSize(.small)
+    }
+}
+
+private struct ShortcutBanner: View {
+    let shortcut: Shortcut
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            LinearGradient(colors: [Color(red: 0.07, green: 0.15, blue: 0.16),
+                                    Color(red: 0.09, green: 0.25, blue: 0.24)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Canvas { context, size in
+                for index in 0..<43 {
+                    let t = CGFloat(index) / 42
+                    let envelope = exp(-pow((t - 0.56) / 0.35, 2))
+                    let signal = abs(sin(10.5 * t) + 0.34 * cos(33 * t))
+                    let height = 3.5 + envelope * (11 + signal * 61)
+                    let rect = CGRect(x: size.width - 242 + CGFloat(index) * 6,
+                                      y: (size.height - height) / 2, width: 3.5, height: height)
+                    let ink = Color(red: 0.46, green: 0.98, blue: 0.8).opacity(Double(0.16 + 0.8 * envelope))
+                    context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(ink))
+                }
+            }
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Hold to speak").font(.system(size: 16, weight: .medium))
+                HStack(spacing: 6) {
+                    ForEach(shortcut.label.split(separator: " "), id: \.self) { part in
+                        Text(String(part)).font(.system(size: 18, weight: .medium))
+                            .padding(.horizontal, 11).frame(minWidth: 36, minHeight: 34)
+                            .background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 7))
+                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.27)))
+                    }
+                }
+                Text("Release to paste. Press Esc to cancel.").font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.78))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 22)
+        }.frame(height: 136).clipShape(RoundedRectangle(cornerRadius: 16))
     }
 }
