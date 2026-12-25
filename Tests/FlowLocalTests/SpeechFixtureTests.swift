@@ -5,6 +5,48 @@ import XCTest
 
 final class SpeechFixtureTests: XCTestCase {
     @MainActor
+    func testSilentPreparationDoesNotCountAsMicrophoneAudio() async throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let feed = AudioFeed()
+        feed.primeAppleSpeech(format)
+        XCTAssertFalse(feed.hasAudio)
+        feed.finish()
+        var frames = 0
+        let sequence = try feed.inputs(from: format, to: format) { level in
+            XCTAssertEqual(level, 0)
+        }
+        for try await packet in sequence {
+            frames += Int(packet.buffer.frameLength)
+            let data = try XCTUnwrap(packet.buffer.floatChannelData)
+            for channel in 0..<2 {
+                XCTAssertTrue(UnsafeBufferPointer(start: data[channel], count: Int(packet.buffer.frameLength))
+                    .allSatisfy { $0 == 0 })
+            }
+        }
+        XCTAssertEqual(frames, 16_800)
+    }
+
+    @MainActor
+    func testOverloadedFeedCannotSilentlyReturnATruncatedTake() async throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let feed = AudioFeed()
+        let packet = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 160))
+        packet.frameLength = 160
+        try XCTUnwrap(packet.floatChannelData)[0].update(repeating: 0.01, count: 160)
+        for _ in 0..<500 { feed.append(packet) }
+        feed.finish()
+        let sequence = try feed.inputs(from: format, to: format) { _ in }
+        var delivered = 0
+        do {
+            for try await _ in sequence { delivered += 1 }
+            XCTFail("A dropped packet was treated as a successful take")
+        } catch SpeechFailure.overrun {
+            XCTAssertGreaterThan(delivered, 0)
+            XCTAssertLessThan(delivered, 500)
+        }
+    }
+
+    @MainActor
     func testSpeechOnSecondChannelReachesMeterAndMonoRecognizer() async throws {
         let source = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
         let target = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
