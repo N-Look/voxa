@@ -3,12 +3,23 @@ import Foundation
 /// Deterministic English cleanup. The preview remains the spoken text.
 /// Process only a completed take, and expand literal snippets last.
 struct DictationFormatter {
-    private let settings: DictationSettings
+    private var settings: DictationSettings
     private let vocabulary: Vocabulary
 
     init(_ settings: DictationSettings) {
         self.settings = settings
         vocabulary = Vocabulary(settings)
+    }
+
+    /// Snapshot the style at key down, without recompiling the vocabulary or
+    /// reading any document content. It never changes during this hold.
+    func forApplication(_ bundleID: String?) -> Self {
+        guard let bundleID, let rule = settings.appStyles?.first(where: { $0.id == bundleID }) else {
+            return self
+        }
+        var result = self
+        result.settings.style = rule.style
+        return result
     }
 
     func format(_ input: String) -> String {

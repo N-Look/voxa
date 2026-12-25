@@ -16,8 +16,16 @@ struct DictationSettings: Equatable, Codable {
         case standard = "Standard", casual = "Casual", lowercase = "Lowercase"
     }
 
+    struct AppStyle: Codable, Equatable, Identifiable {
+        let id: String // Bundle identifier of an app explicitly chosen in Settings.
+        let name: String
+        var style: Style
+    }
+
     var cleanup: Cleanup = .smart
     var style: Style = .standard
+    // Optional so older saved settings and personal dictionaries still decode.
+    var appStyles: [AppStyle]?
     var developerVocabulary = true
     var spokenBreaks = true
     var spokenMarks = false

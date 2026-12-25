@@ -132,6 +132,30 @@ final class DictationFormatterTests: XCTestCase {
         XCTAssertEqual(DictationFormatter(settings).format("Can you hear me?"), "Can you hear me?")
     }
 
+    func testAppStyleUsesExactIdentifierAndPreservesExistingPreferences() throws {
+        var settings = DictationSettings()
+        settings.rules = [.init(kind: .word, spoken: "my project", written: "MyProject")]
+        // Settings saved before per-app styles have no appStyles key.
+        let old = try JSONEncoder().encode(settings)
+        XCTAssertFalse(String(decoding: old, as: UTF8.self).contains("appStyles"))
+        settings = try JSONDecoder().decode(DictationSettings.self, from: old)
+        settings.appStyles = [
+            .init(id: "test.chat", name: "Chat", style: .casual),
+            .init(id: "test.other", name: "Other", style: .lowercase)
+        ]
+        let base = DictationFormatter(settings)
+        let text = "Hello from my project."
+        XCTAssertEqual(base.forApplication("test.chat").format(text), "Hello from MyProject")
+        XCTAssertEqual(base.forApplication("test.other").format(text), "hello from MyProject")
+        XCTAssertEqual(base.forApplication("test.chat.editor").format(text), "Hello from MyProject.")
+        XCTAssertEqual(base.forApplication(nil).format(text), "Hello from MyProject.")
+        settings.cleanup = .verbatim
+        XCTAssertEqual(DictationFormatter(settings).forApplication("test.other").format(text), text)
+        XCTAssertEqual(base.forApplication("test.other").format(text), "hello from MyProject")
+        let encoded = try JSONEncoder().encode(settings)
+        XCTAssertEqual(try JSONDecoder().decode(DictationSettings.self, from: encoded), settings)
+    }
+
     func testLocalDictionaryRoundTripAndLargeTranscript() throws {
         let suite = "FlowLocalTest-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
