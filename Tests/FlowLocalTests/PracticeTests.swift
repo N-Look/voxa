@@ -127,6 +127,9 @@ final class PracticeTests: XCTestCase {
         }
         _ = NSApplication.shared
         let app = AppController()
+        let originalIcon = NSApp.applicationIconImage
+        if let icon = NSImage(contentsOfFile: "build/AppIcon.icns") { NSApp.applicationIconImage = icon }
+        defer { NSApp.applicationIconImage = originalIcon }
         let output = URL(filePath: ".build/layout")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         for page in SettingsPage.allCases {

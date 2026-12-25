@@ -121,9 +121,16 @@ struct SettingsView: View {
             }
             .padding(.bottom, 9).padding(.leading, 11)
             Divider().padding(.horizontal, 9)
-            Label("On this Mac", systemImage: "lock.fill")
-                .font(.callout).foregroundStyle(.secondary)
-                .padding(.leading, 11).padding(.top, 10)
+            HStack {
+                Label("On this Mac", systemImage: "lock.fill")
+                Spacer()
+                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                   Bundle.main.bundleIdentifier == "local.flowclone.FlowLocal" {
+                    Text(version).monospacedDigit().accessibilityLabel("Version " + version)
+                }
+            }
+            .font(.callout).foregroundStyle(.secondary)
+            .padding(.horizontal, 11).padding(.top, 10)
         }
         .padding(.top, 41)
         .padding(.bottom, 24)
