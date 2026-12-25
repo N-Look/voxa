@@ -5,6 +5,52 @@ import XCTest
 final class ParakeetStreamTests: XCTestCase {
     typealias Word = ParakeetStream.Word
 
+    func testSpaceTokenSeparatesNumbersWithoutSplittingPunctuation() throws {
+        var stream = ParakeetStream()
+        let pcm = [Float](repeating: 0.08, count: 5_120) + [Float](repeating: 0, count: 4_800)
+        let recognize: ParakeetStream.Recognize = { _ in
+            [" Meet", " at", " ", "3", ":", "15", " ", "p", ".", "m", "."].enumerated().map {
+                .init(text: $0.element, sample: $0.offset * 1280, probability: 1)
+            }
+        }
+        _ = try pcm.withUnsafeBufferPointer {
+            try stream.append($0, preview: false, recognize: recognize)
+        }
+        XCTAssertEqual(try stream.finish(recognize: recognize), "Meet at 3:15 p.m.")
+    }
+
+    func testMultipleLongPausesSettlePhrasesButDoNotEndAHold() throws {
+        var stream = ParakeetStream()
+        let silence = [Float](repeating: 0, count: 3 * ParakeetModel.rate)
+        let signal = (0..<32_000).map { Float($0 % 1280) / 9_000 }
+        var calls = 0
+        let recognize: ParakeetStream.Recognize = { audio in
+            calls += 1
+            XCTAssertLessThan(audio.count, 5 * ParakeetModel.rate)
+            return [.init(text: " phrase\(calls)", sample: 12_800, probability: 1)]
+        }
+        for i in 1...4 {
+            let update = try (signal + silence).withUnsafeBufferPointer {
+                try stream.append($0, preview: false, recognize: recognize)
+            }
+            XCTAssertEqual(update?.settled, (1...i).map { "phrase\($0)" }.joined(separator: " "))
+        }
+        XCTAssertEqual(try stream.finish(recognize: recognize), "phrase1 phrase2 phrase3 phrase4")
+        XCTAssertEqual(calls, 4)
+    }
+
+    func testWindowOverlapPrefersAQuietGapWithoutTrimmingContinuousSpeech() {
+        let rate = ParakeetModel.rate
+        var audio = [Float](repeating: 0.07, count: ParakeetModel.capacity)
+        XCTAssertNil(ParakeetStream.pause(audio))
+        let from = 11 * rate
+        let to = from + rate / 3
+        audio.replaceSubrange(from..<to, with: repeatElement(0, count: to - from))
+        let boundary = ParakeetStream.pause(audio) ?? 0
+        XCTAssertGreaterThan(boundary, from)
+        XCTAssertLessThan(boundary, to)
+    }
+
     func testShortSpeechCanRecoverWhenSilentPrefixMasksAWord() throws {
         var stream = ParakeetStream()
         let pcm = [Float](repeating: 0.12, count: 4_000) + [Float](repeating: 0, count: 1_000)

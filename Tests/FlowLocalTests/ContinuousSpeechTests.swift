@@ -48,11 +48,19 @@ final class ContinuousSpeechTests: XCTestCase {
         let latency = release.duration(to: .now)
         let anchors = ["review", "thursday", "road", "weather", "cloudy"]
         let expected = Array(repeating: anchors, count: count).flatMap { $0 }
-        let actual = RecognitionBenchmark.words(result).filter(anchors.contains)
+        let transcript = RecognitionBenchmark.words(result).map { $0 == "3" ? "three" : $0 }
+        let actual = transcript.filter(anchors.contains)
         let errors = RecognitionBenchmark.distance(expected, actual)
-        reportStatus("elapsed=\(start.duration(to: .now)) anchors=\(expected.count) errors=\(errors) release=\(latency)")
+        let phrase = RecognitionBenchmark.words(
+            "Please move the review to Thursday at three. I would like to walk down the road. " +
+            "Tomorrow the weather will be partly cloudy.")
+        let reference = Array(repeating: phrase, count: count).flatMap { $0 }
+        let allErrors = transcript == reference ? 0 : RecognitionBenchmark.distance(reference, transcript)
+        reportStatus("elapsed=\(start.duration(to: .now)) anchors=\(expected.count) errors=\(errors) " +
+                     "words=\(reference.count) wordErrors=\(allErrors) release=\(latency)")
         XCTAssertGreaterThan(updates, count * 4)
         XCTAssertEqual(errors, 0)
+        XCTAssertEqual(allErrors, 0)
         XCTAssertLessThan(try XCTUnwrap(first), .seconds(2))
         XCTAssertLessThan(latency, .seconds(2))
         XCTAssertEqual(actual.last, "cloudy")

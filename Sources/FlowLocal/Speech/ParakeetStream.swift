@@ -58,10 +58,12 @@ struct ParakeetStream {
     }
 
     private(set) var samples: [Float] = []
+    private var pauses = PauseDetector()
     private var newSamples = 0
     private var lastPreview = 0
     private var prefix = ""
     private var carry: [Word] = []
+    private var carryLength = Self.overlap
     private var lastText = ""
 
     mutating func append(_ buffer: UnsafeBufferPointer<Float>, preview: Bool,
@@ -69,19 +71,36 @@ struct ParakeetStream {
         var result: Update?
         var start = 0
         while start < buffer.count {
-            let n = min(buffer.count - start, ParakeetModel.capacity - samples.count)
+            let n = min(8_192, buffer.count - start, ParakeetModel.capacity - samples.count)
             samples.append(contentsOf: buffer[start..<(start + n)])
             newSamples += n
             start += n
+            if let cut = pauses.split(samples) {
+                let words = try decode(Array(samples.prefix(cut)), recognize)
+                prefix = Self.join(prefix, words)
+                carry.removeAll()
+                samples.removeFirst(cut)
+                pauses = PauseDetector()
+                newSamples = samples.count
+                lastPreview = 0
+                if !prefix.isEmpty && (lastText != prefix || !words.isEmpty) {
+                    lastText = prefix
+                    result = Update(text: prefix, settled: prefix)
+                }
+                continue
+            }
             guard samples.count == ParakeetModel.capacity else { continue }
 
             let words = try decode(samples, recognize)
-            let final = words.prefix { $0.sample < Self.advance }
+            let advance = Self.pause(samples) ?? Self.advance
+            carryLength = samples.count - advance
+            let final = words.prefix { $0.sample < advance }
             prefix = Self.join(prefix, final)
-            carry = words.dropFirst(final.count).map { Word(text: $0.text, sample: $0.sample - Self.advance) }
+            carry = words.dropFirst(final.count).map { Word(text: $0.text, sample: $0.sample - advance) }
             lastText = Self.join(prefix, carry)
             result = Update(text: lastText, settled: prefix)
-            samples.removeFirst(Self.advance)
+            samples.removeFirst(advance)
+            pauses = PauseDetector()
             newSamples = 0
             lastPreview = 0
         }
@@ -103,6 +122,33 @@ struct ParakeetStream {
         // Never extend microphone capture beyond release.
         let padding = min(3_840, ParakeetModel.capacity - samples.count)
         return Self.join(prefix, try decode(samples, recognize, padding: padding))
+    }
+
+    /// A long silence can make the model skip an earlier sentence. Finalize
+    /// that audio before decoding the next sentence, without ending the hold.
+    /// Leave half a second of quiet context on each side of the split.
+    private struct PauseDetector {
+        private var cursor = 0
+        private var quiet = 0
+        private var peak: Float = 0
+
+        mutating func split(_ samples: [Float]) -> Int? {
+            let block = 320 // 20 ms
+            let required = ParakeetModel.rate
+            return samples.withUnsafeBufferPointer { data in
+                guard let start = data.baseAddress else { return nil }
+                while cursor + block <= data.count {
+                    var power: Float = 0
+                    vDSP_measqv(start + cursor, 1, &power, vDSP_Length(block))
+                    cursor += block
+                    peak = max(peak, power)
+                    let floor = max(1e-10, min(1e-5, peak * 0.001))
+                    quiet = power < floor ? quiet + block : 0
+                    if quiet >= required { return cursor - required / 2 }
+                }
+                return nil
+            }
+        }
     }
 
     /// A constant tone can decode as "mm-hmm". Look for a change in the
@@ -140,21 +186,24 @@ struct ParakeetStream {
             tokens = try recognize(padded)
         }
         var words: [Word] = []
+        var separated = false
         for token in tokens {
             let piece = token.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if token.text.hasPrefix(" ") { separated = true }
             if piece.isEmpty { continue }
-            if words.isEmpty || token.text.hasPrefix(" ") {
+            if words.isEmpty || separated {
                 words.append(Word(text: piece, sample: token.sample))
             } else {
                 words[words.count - 1].text.append(piece)
             }
+            separated = false
         }
-        return Self.stitch(previous: carry, current: words)
+        return Self.stitch(previous: carry, current: words, overlap: carryLength)
     }
 
     /// Choose a shared word near the middle of the overlap. Timing matters:
     /// repeating a phrase is intentional unless both windows heard it together.
-    static func stitch(previous: [Word], current: [Word]) -> [Word] {
+    static func stitch(previous: [Word], current: [Word], overlap: Int = Self.overlap) -> [Word] {
         guard !previous.isEmpty else { return current }
         guard !current.isEmpty else { return previous }
         if let last = previous.last, let first = current.first,
@@ -183,5 +232,40 @@ struct ParakeetStream {
         guard !words.isEmpty else { return prefix }
         let tail = words.map(\.text).joined(separator: " ")
         return prefix.isEmpty ? tail : prefix + " " + tail
+    }
+}
+
+extension ParakeetStream {
+    // In steady speech fall back to the normal overlap. When possible,
+    // start the next encoder window inside a natural pause.
+    static func pause(_ samples: [Float]) -> Int? {
+        let block = 320 // 20ms
+        return samples.withUnsafeBufferPointer { audio in
+            guard let start = audio.baseAddress, audio.count == ParakeetModel.capacity else { return nil }
+            var mean: Float = 0
+            vDSP_measqv(start, 1, &mean, vDSP_Length(audio.count))
+            guard mean > 1e-10 else { return nil }
+            var lowest = mean * 0.025, center: Int?
+            var run = 0
+            for frame in 490..<656 {
+                var energy: Float = 0
+                vDSP_measqv(start + frame * block, 1, &energy, vDSP_Length(block))
+                if energy < mean * 0.025 {
+                    run += 1
+                    if run >= 12 {
+                        var candidate: Float = 0
+                        let offset = (frame - 11) * block
+                        vDSP_measqv(start + offset, 1, &candidate, vDSP_Length(12 * block))
+                        if candidate < lowest {
+                            center = offset + 6 * block
+                            lowest = candidate
+                        }
+                    }
+                } else {
+                    run = 0
+                }
+            }
+            return center
+        }
     }
 }
