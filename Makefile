@@ -4,13 +4,7 @@ SIGN_IDENTITY ?= $(if $(wildcard .signing-identity),$(shell cat .signing-identit
 
 app: build/AppIcon.icns
 	swift build -c release
-	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
-	install -m 755 .build/release/FlowLocal "$(APP)/Contents/MacOS/FlowLocal"
-	cp Packaging/Info.plist "$(APP)/Contents/"
-	cp build/AppIcon.icns "$(APP)/Contents/Resources/"
-	sh Packaging/Parakeet.sh embed "$(APP)/Contents/Resources/Parakeet"
-	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" --entitlements Packaging/FlowLocal.entitlements "$(APP)"
-	codesign --verify --strict "$(APP)"
+	@swift Packaging/Assemble.swift "$(APP)" "$(SIGN_IDENTITY)"
 
 parakeet:
 	sh Packaging/Parakeet.sh fetch
