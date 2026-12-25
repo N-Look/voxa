@@ -31,13 +31,37 @@ struct InsertionPoint: Equatable {
         self = inserted
     }
 
-    static func spaced(_ text: String, left: Character?, right: Character?) -> String? {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    static func spaced(_ text: String, left: Character?, right: Character?,
+                       beforeSpace: Character? = nil, adapt: Bool = false) -> String? {
+        var words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if adapt {
+            // Replacing a word in "Meet Tuesday." should not leave "Thursday..".
+            if let right, let last = words.last, words.count > 1,
+               ".?!,;:".contains(right), last == "." || last == right, !words.hasSuffix("..") {
+                words.removeLast()
+            }
+            let previous = left == " " ? beforeSpace : left
+            if let previous, previous.isLetter || previous.isNumber || ",;".contains(previous) {
+                let first = String(words.prefix(while: \.isLetter))
+                if continuations.contains(first) {
+                    words.replaceSubrange(words.startIndex..<words.index(words.startIndex, offsetBy: first.count),
+                                          with: first.lowercased())
+                }
+            }
+        }
         guard let first = words.first, let last = words.last else { return nil }
         let prefix = needsSpace(left, first) ? " " : ""
         let suffix = needsSpace(last, right) ? " " : ""
         return prefix + words + suffix
     }
+
+    // Lowercase only common continuation words. Avoid guessing names, acronyms
+    // and user-defined capitalizations from a single neighbouring character.
+    private static let continuations: Set<String> = [
+        "A", "An", "And", "As", "At", "Because", "Before", "But", "By", "During",
+        "For", "From", "If", "In", "Into", "Of", "On", "Or", "So", "That", "The",
+        "Then", "To", "Until", "When", "Where", "Which", "While", "With", "Without"
+    ]
 
     private static func needsSpace(_ left: Character?, _ right: Character?) -> Bool {
         guard let left, let right, !left.isWhitespace, !right.isWhitespace else { return false }

@@ -29,12 +29,14 @@ final class PracticeInsertion {
     private weak var view: PracticeTextView?
     private var point: InsertionPoint
     private var inserted: InsertionPoint?
+    private let adaptToSentence: Bool
 
-    init?(_ editor: PracticeTextView) {
+    init?(_ editor: PracticeTextView, adaptToSentence: Bool = true) {
         guard editor.window?.firstResponder === editor, editor.window?.isKeyWindow == true,
               let point = editor.point else { return nil }
         self.view = editor
         self.point = point
+        self.adaptToSentence = adaptToSentence
     }
 
     func insert(_ text: String) -> InsertionResult {
@@ -44,7 +46,10 @@ final class PracticeInsertion {
         let start = point.range.location, end = NSMaxRange(point.range)
         let left = start > 0 ? backing.substring(with: backing.rangeOfComposedCharacterSequence(at: start - 1)).first : nil
         let right = end < backing.length ? backing.substring(with: backing.rangeOfComposedCharacterSequence(at: end)).first : nil
-        guard let replacement = InsertionPoint.spaced(text, left: left, right: right) else { return .refused }
+        let before = left == " " && start > 1
+            ? backing.substring(with: backing.rangeOfComposedCharacterSequence(at: start - 2)).first : nil
+        guard let replacement = InsertionPoint.spaced(text, left: left, right: right, beforeSpace: before,
+                                                      adapt: adaptToSentence) else { return .refused }
         view.insertTake(replacement, range: point.range)
         guard let actual = view.point, actual == point.afterInserting(replacement) else { return .unverified }
         inserted = actual

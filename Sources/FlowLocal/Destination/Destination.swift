@@ -23,6 +23,7 @@ final class Destination {
     private var inserted: InsertionPoint?
     private var insertedRange: NSRange?
     var anotherHold: () -> Bool = { false }
+    var adaptToSentence = false
 
     private init(pid: pid_t, window: AXUIElement, field: AXUIElement, route: Route,
                  selection: NSRange?, point: InsertionPoint?) {
@@ -148,9 +149,13 @@ final class Destination {
         guard isCurrent() else { return .refused }
 
         // Read only adjacent characters, never a field's value or a selection's text.
-        let left = point.flatMap { field.character(at: $0.range.location - 1, length: $0.documentLength) }
-        let right = point.flatMap { field.character(at: NSMaxRange($0.range), length: $0.documentLength) }
-        guard let replacement = InsertionPoint.spaced(text, left: left, right: right) else { return .refused }
+        let left = selection.flatMap { field.character(at: $0.location - 1, length: point?.documentLength) }
+        let right = selection.flatMap { field.character(at: NSMaxRange($0), length: point?.documentLength) }
+        let before = adaptToSentence && left == " " ? selection.flatMap {
+            field.character(at: $0.location - 2, length: point?.documentLength)
+        } : nil
+        guard let replacement = InsertionPoint.spaced(text, left: left, right: right, beforeSpace: before,
+                                                      adapt: adaptToSentence) else { return .refused }
         let end = point?.afterInserting(replacement)
         if route == .paste {
             let expectedRange = selection.map { NSRange(location: $0.location + replacement.utf16.count, length: 0) }
@@ -234,8 +239,8 @@ private extension AXUIElement {
         return InsertionPoint(range: range, documentLength: length)
     }
 
-    func character(at index: Int, length: Int) -> Character? {
-        guard index >= 0, index < length else { return nil }
+    func character(at index: Int, length: Int?) -> Character? {
+        guard index >= 0, index < (length ?? NSNotFound - 1) else { return nil }
         var range = CFRange(location: index, length: 1)
         var raw: CFTypeRef?
         guard let parameter = AXValueCreate(.cfRange, &range),

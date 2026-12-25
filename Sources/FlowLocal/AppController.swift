@@ -235,16 +235,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         let chord = handsFree ? HoldShortcut.handsFreeModifiers : shortcut.modifiers
         if chord != 0 { _ = chordEscape.bindEscape(modifiers: chord) }
         let originalPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let adapt = !runningSample && settings.cleanup != .verbatim
         // Start buffering before cross-process queries. A slow editor must not
         // eat the first words, and an app switch must not retarget the hold.
         coordinator.press(speech: speech, formatter: runningSample ? nil : formatter) { [weak self] in
             guard let originalPID, NSWorkspace.shared.frontmostApplication?.processIdentifier == originalPID
             else { return (nil, "The active app changed.") }
-            if originalPID == getpid(), let editor = self?.practice, let target = PracticeInsertion(editor) {
+            if originalPID == getpid(), let editor = self?.practice,
+               let target = PracticeInsertion(editor, adaptToSentence: adapt) {
                 self?.panel.move(to: editor.window?.screen)
                 return (.practice(target), nil)
             }
             let destination = Destination.capture()
+            destination.target?.adaptToSentence = adapt
             destination.target?.anotherHold = { [weak self] in self?.coordinator.isHolding == true }
             self?.panel.move(to: destination.target?.screen)
             return (destination.target.map(EditorTarget.external), destination.problem)

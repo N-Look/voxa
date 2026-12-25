@@ -2,6 +2,17 @@ import XCTest
 @testable import FlowLocal
 
 final class DestinationTests: XCTestCase {
+    func testSpokenWordReplacementAndContinuation() {
+        XCTAssertEqual(InsertionPoint.spaced("Thursday.", left: " ", right: ".", adapt: true), "Thursday")
+        XCTAssertEqual(InsertionPoint.spaced("At three.", left: " ", right: nil,
+                                             beforeSpace: "y", adapt: true), "at three.")
+        XCTAssertEqual(InsertionPoint.spaced("At home.", left: " ", right: nil,
+                                             beforeSpace: ".", adapt: true), "At home.")
+        XCTAssertEqual(InsertionPoint.spaced("API", left: "e", right: nil, adapt: true), " API")
+        XCTAssertEqual(InsertionPoint.spaced("On Friday.", left: "y", right: "?", adapt: true), " on Friday")
+        XCTAssertEqual(InsertionPoint.spaced("At three.", left: "y", right: "."), " At three.")
+    }
+
     func testFieldAllowlistRejectsSecureAndUnknownControls() {
         XCTAssertTrue(Destination.accepts(role: "AXTextArea", subrole: nil))
         XCTAssertTrue(Destination.accepts(role: "AXTextArea", subrole: nil, enabled: kCFBooleanTrue))
