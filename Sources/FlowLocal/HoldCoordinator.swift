@@ -48,8 +48,8 @@ final class HoldCoordinator<Target: InsertionTarget> {
         var text = ""
         var failure: String?
         let speech: any SpeechSession
-        let target: Target?
-        let unavailableReason: String?
+        var target: Target?
+        var unavailableReason: String?
         init(_ speech: any SpeechSession, _ target: Target?, _ unavailableReason: String?) {
             self.speech = speech
             self.target = target
@@ -66,7 +66,8 @@ final class HoldCoordinator<Target: InsertionTarget> {
     var busy: Bool { !queue.isEmpty }
     var isHolding: Bool { active != nil }
 
-    func press(speech: any SpeechSession, target: Target?, unavailableReason: String? = nil) {
+    func press(speech: any SpeechSession, target: Target? = nil, unavailableReason: String? = nil,
+               capture: (() -> (Target?, String?))? = nil) {
         guard active == nil else { return }
         let take = Take(speech, target, unavailableReason)
         queue.append(take)
@@ -93,6 +94,8 @@ final class HoldCoordinator<Target: InsertionTarget> {
                 )
                 guard take.phase == .starting else { return }
                 take.phase = .recording
+                if let capture { (take.target, take.unavailableReason) = capture() }
+                guard take.phase == .recording else { return }
                 self.onEvent(.listening)
             } catch {
                 self.fail(take, reason: error.localizedDescription)

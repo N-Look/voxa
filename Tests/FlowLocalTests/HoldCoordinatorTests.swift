@@ -3,6 +3,31 @@ import XCTest
 
 final class HoldCoordinatorTests: XCTestCase {
     @MainActor
+    func testCaptureRunsAfterAudioStartsAndCancelledStartupNeverReadsAnEditor() async throws {
+        let rig = HoldFixture()
+        let speech = ControlledSpeech()
+        let cancelled = ControlledSpeech()
+        rig.holds.press(speech: cancelled) {
+            XCTFail("Cancelled startup read an editor")
+            return (nil, nil)
+        }
+        rig.holds.release()
+        var queries = 0
+        rig.holds.press(speech: speech) {
+            queries += 1
+            XCTAssertEqual(speech.startCount, 1)
+            speech.emit("opening words")
+            return (FakeTarget(rig.field), nil)
+        }
+        try await waitFor { rig.events.last == .listening }
+        XCTAssertEqual(queries, 1)
+        try await rig.release(speech)
+        try await speech.finish("opening words plus more")
+        try await waitFor { !rig.holds.busy }
+        XCTAssertEqual(rig.field.text, "opening words plus more")
+    }
+
+    @MainActor
     func testReversedCompletionPreservesPressOrderAndCurrentPreview() async throws {
         let rig = HoldFixture()
         let first = try await rig.begin()

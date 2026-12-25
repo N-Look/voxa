@@ -4,6 +4,14 @@ import Speech
 
 enum SpeechEngine: String, Sendable {
     case analyzer, legacy, parakeet
+
+    var label: String {
+        switch self {
+        case .analyzer: "Apple Speech"
+        case .legacy: "Apple Dictation"
+        case .parakeet: "Parakeet v2"
+        }
+    }
 }
 
 enum SpeechFailure: LocalizedError {

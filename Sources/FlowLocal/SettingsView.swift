@@ -41,6 +41,24 @@ struct SettingsView: View {
                 Text(app.shortcutError ?? app.shortcut.hint)
                     .font(.callout)
                     .foregroundStyle(app.shortcutError == nil ? Color.secondary : Color.orange)
+                if ParakeetService.bundledModel != nil {
+                    HStack {
+                        Text("Speech model").font(.headline)
+                        Spacer()
+                        Picker("Speech model", selection: Binding(get: { app.preferParakeet },
+                                                                  set: app.selectParakeet)) {
+                            Text("Parakeet v2").tag(true)
+                            Text("Apple Speech").tag(false)
+                        }
+                        .labelsHidden()
+                        .frame(width: 145)
+                        .disabled(app.busy || app.probing)
+                    }
+                    if let issue = app.modelIssue {
+                        Text(issue).foregroundStyle(.orange)
+                        Button("Retry Parakeet", action: app.checkEngine)
+                    }
+                }
                 Divider().padding(.vertical, 4)
                 Text("Hold the shortcut while speaking. Release to paste, fix any mistakes where you’re typing, then hold again to continue.")
                     .fixedSize(horizontal: false, vertical: true)

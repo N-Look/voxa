@@ -36,6 +36,11 @@ final class PreviewPanel {
     }
 
     func listening() { meter.state = .listening }
+    func move(to screen: NSScreen?) {
+        guard let screen, screen != self.screen else { return }
+        self.screen = screen
+        place()
+    }
     func sample() { meter.state = .sample }
     func finishing() { meter.state = .finishing }
     func setLevel(_ value: Float) { meter.sample(value) }

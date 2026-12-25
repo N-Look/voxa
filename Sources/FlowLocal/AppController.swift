@@ -27,11 +27,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
     private var preferences: NSWindow?
     private var dismiss: Task<Void, Never>?
     private var sampleTimer: Task<Void, Never>?
-    private var inputScreen: NSScreen?
     private var sleeping = false
     private var runningSample = false
 
     @Published private(set) var engine: SpeechEngine?
+    @Published private(set) var preferParakeet = ParakeetService.bundledModel != nil
+        && UserDefaults.standard.string(forKey: "recognizer") != "apple"
+    @Published private(set) var modelIssue: String?
     @Published private(set) var probing = false
     @Published private(set) var shortcut = Shortcut(rawValue: UserDefaults.standard.string(forKey: "shortcut") ?? "") ?? .controlShiftSpace
     @Published private(set) var bound = false
@@ -92,12 +94,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
     func checkEngine() {
         guard !probing, !busy else { return }
         probing = true
+        modelIssue = nil
         Task {
             engine = await LocalSpeech.availableEngine()
+            refreshPermissions()
+            if preferParakeet, let directory = ParakeetService.bundledModel {
+                do {
+                    try await ParakeetService.shared.prepare(at: directory)
+                    engine = .parakeet
+                } catch {
+                    modelIssue = "Parakeet couldn’t load." + (engine == nil ? "" : " Using Apple speech.")
+                }
+            } else if engine != nil {
+                await ParakeetService.shared.unload()
+            }
             probing = false
             refreshPermissions()
             if !ready { showSettings() }
         }
+    }
+
+    func selectParakeet(_ enabled: Bool) {
+        guard !busy, !probing, enabled != preferParakeet else { return }
+        preferParakeet = enabled
+        UserDefaults.standard.set(enabled ? "parakeet" : "apple", forKey: "recognizer")
+        checkEngine()
     }
 
     func refreshPermissions() {
@@ -158,9 +179,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
             return
         }
         runningSample = speech is PasteSample
-        let destination = Destination.capture()
-        inputScreen = destination.target?.screen
-        coordinator.press(speech: speech, target: destination.target, unavailableReason: destination.problem)
+        let originalPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        // Start buffering before cross-process queries. A slow editor must not
+        // eat the first words, and an app switch must not retarget the hold.
+        coordinator.press(speech: speech) { [weak self] in
+            guard let originalPID, NSWorkspace.shared.frontmostApplication?.processIdentifier == originalPID
+            else { return (nil, "The active app changed.") }
+            let destination = Destination.capture()
+            self?.panel.move(to: destination.target?.screen)
+            return (destination.target, destination.problem)
+        }
     }
 
     func toggleTest() {
@@ -193,7 +221,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
         switch event {
         case .preparing:
             dismiss?.cancel()
-            panel.show(on: inputScreen)
+            panel.show(on: nil)
         case .listening:
             if runningSample { panel.sample() } else { panel.listening() }
         case let .transcript(text, settled): panel.update(text: text, settled: settled)
