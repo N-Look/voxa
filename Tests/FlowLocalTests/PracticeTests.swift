@@ -11,6 +11,83 @@ private final class TestEditorWindow: NSWindow {
 
 final class PracticeTests: XCTestCase {
     @MainActor
+    func testHoldPreviewReleaseEditAndResumeWithLocalSpeech() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["FLOW_PARAKEET_TEST"] == "1")
+        _ = NSApplication.shared
+        try await ParakeetService.shared.prepare(at: ParakeetTests.directory)
+        let window = TestEditorWindow(contentRect: NSRect(x: 0, y: 0, width: 450, height: 200),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+        let editor = PracticeTextView(frame: window.contentView!.bounds)
+        editor.isRichText = false
+        editor.allowsUndo = true
+        window.contentView = editor
+        XCTAssertTrue(window.makeFirstResponder(editor))
+        let holds = HoldCoordinator<EditorTarget>()
+        let key = HoldShortcut()
+        let preview = TranscriptView()
+        defer { key.close() }
+        key.onRelease = { holds.release() }
+
+        func dictate(_ phrase: String) async throws {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let synth = Process()
+            synth.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+            synth.arguments = ["-o", file.path, "--data-format=LEI16@48000", "-v", "Samantha", phrase]
+            try synth.run()
+            synth.waitUntilExit()
+            XCTAssertEqual(synth.terminationStatus, 0)
+            let original = editor.string
+            var sawPreview = false
+            var finished = 0
+            let recording = RecordedTake(file: file) { [weak key] in key?.handle(down: false) }
+            holds.onEvent = { event in
+                if case let .transcript(text, settled) = event, holds.isHolding {
+                    preview.update(text: text, settled: settled, width: 440)
+                    sawPreview = sawPreview || !preview.isHidden
+                    XCTAssertEqual(editor.string, original, "Changed text before key release")
+                    XCTAssertTrue(window.firstResponder === editor)
+                }
+                if event == .idle { preview.clear() }
+            }
+            holds.onProcessed = { _, _ in finished += 1 }
+            let target = try XCTUnwrap(PracticeInsertion(editor))
+            key.onPress = {
+                holds.press(speech: recording, target: .practice(target),
+                            formatter: DictationFormatter(DictationSettings()))
+            }
+            defer {
+                holds.onEvent = { _ in }
+                key.onPress = {}
+                holds.interrupt()
+            }
+            key.handle(down: true)
+            key.handle(down: true)
+            let deadline = ContinuousClock.now + .seconds(15)
+            while holds.busy {
+                guard ContinuousClock.now < deadline else { throw SpeechFailure.timeout }
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            XCTAssertTrue(sawPreview)
+            XCTAssertTrue(preview.isHidden)
+            XCTAssertEqual(finished, 1)
+            XCTAssertTrue(holds.uninserted.isEmpty)
+        }
+
+        try await dictate("Please move the review to Tuesday.")
+        let wrong = (editor.string as NSString).range(of: "Tuesday", options: .caseInsensitive)
+        guard wrong.location != NSNotFound else { return XCTFail("Expected Tuesday on the first hold") }
+        editor.setSelectedRange(NSRange(location: wrong.location, length: editor.string.utf16.count - wrong.location))
+        editor.deleteBackward(nil)
+        let afterEdit = editor.string
+        try await dictate("Thursday at three.")
+        let normalized = RecognitionBenchmark.words(editor.string).map { $0 == "3" ? "three" : $0 }
+        XCTAssertEqual(normalized, RecognitionBenchmark.words("Please move the review to Thursday at three."))
+        editor.undoManager?.undo()
+        XCTAssertEqual(editor.string, afterEdit)
+    }
+
+    @MainActor
     func testSelectionUndoAndRapidHoldsInsidePracticeEditor() async throws {
         _ = NSApplication.shared
         let window = TestEditorWindow(contentRect: NSRect(x: 0, y: 0, width: 450, height: 200),
@@ -70,4 +147,39 @@ final class PracticeTests: XCTestCase {
             }
         }
     }
+}
+
+/// Feed a test recording through local recognition, using its exact end as
+/// key-up. The hotkey is never registered globally and the mic stays closed.
+@MainActor
+private final class RecordedTake: SpeechSession {
+    let settledText = ""
+    private let file: URL
+    private let release: () -> Void
+    private var result: Task<String, Error>?
+
+    init(file: URL, release: @escaping () -> Void) {
+        self.file = file
+        self.release = release
+    }
+
+    func start(onText: @escaping (String) -> Void, onLevel: @escaping (Float) -> Void,
+               onFailure: @escaping (String) -> Void) async throws {
+        result = Task { [file, release] in
+            do {
+                return try await LocalSpeech.transcribeFixture(file, engine: .parakeet,
+                                                               onRelease: release, onText: onText)
+            } catch {
+                onFailure("Local fixture failed")
+                throw error
+            }
+        }
+    }
+
+    func stop() async throws -> String {
+        guard let result else { throw SpeechFailure.unavailable }
+        return try await result.value
+    }
+
+    func cancel() { result?.cancel() }
 }
