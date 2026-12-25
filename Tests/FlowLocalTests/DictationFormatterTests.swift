@@ -35,10 +35,30 @@ final class DictationFormatterTests: XCTestCase {
         ])
     }
 
+    func testKeepQualifiersAndOtherSentencesInLongerDictation() {
+        check([
+            ("We can meet Tuesday at three, actually no, Thursday. I'll call you.",
+             "We can meet Thursday at three. I'll call you."),
+            ("Order five tickets, no I meant six! Pick them up tomorrow.",
+             "Order six tickets! Pick them up tomorrow."),
+            ("Use the red button, actually no, blue. Then change the text to green.",
+             "Use the blue button. Then change the text to green."),
+            ("Call Alex. Send the draft. Never mind. Keep it on my desk.",
+             "Call Alex. Keep it on my desk."),
+            ("Start with tea. Buy four cups. Never mind.", "Start with tea."),
+            ("Turn it off. Actually no, turn it on. I need it for the meeting.",
+             "Turn it on. I need it for the meeting."),
+            ("Move the meeting to Tuesday at 3. Actually, no, Thursday. Send the new invite.",
+             "Move the meeting to Thursday at 3. Send the new invite.")
+        ])
+    }
+
     func testKeepNaturalLanguageAndAmbiguousCorrections() {
         for input in [
             "I actually enjoyed that movie.", "Actually, I enjoyed it.", "There is actually no problem.",
             "There’s actually no reason to leave.", "There are actually no other changes.",
+            "I will never mind the rain.", "Take the train, never mind the traffic.",
+            "She said never mind.", "Never mind, I found it.", "Please, scratch that itch.",
             "I have actually no idea.", "Can you make that bigger?", "Can you scratch that itch?",
             "That makes actually no sense.", "We found actually no errors.",
             "Please type “scratch that” in the search box.", "I need to say actually no, not just no.",
@@ -62,7 +82,12 @@ final class DictationFormatterTests: XCTestCase {
             ("One new line Two new paragraph Three", "One\nTwo\n\nThree"),
             ("First, make tea. Second, pour it. Third, enjoy it.", "1. Make tea.\n2. Pour it.\n3. Enjoy it."),
             ("Tasks: number one, open the app, number two, check the audio.",
-             "Tasks:\n1. Open the app\n2. Check the audio.")
+             "Tasks:\n1. Open the app\n2. Check the audio."),
+            ("Shopping list: 1. apples. 2. bananas. 3. oranges.",
+             "Shopping list:\n1. Apples.\n2. Bananas.\n3. Oranges."),
+            ("1) open the app. 2) check the mic.", "1. Open the app.\n2. Check the mic."),
+            ("We shipped 1.2 and 2.0 yesterday.", "We shipped 1.2 and 2.0 yesterday."),
+            ("1.5 times faster. 2.5 minutes later.", "1.5 times faster. 2.5 minutes later.")
         ])
         var settings = DictationSettings()
         settings.spokenMarks = true

@@ -4,7 +4,7 @@ import Foundation
 /// (a day, number, etc.) to guessing where an abandoned thought begins.
 enum Backtrack {
     private static let marker = try! NSRegularExpression(
-        pattern: #"\b(?:actually[\s,–—-]+no(?:[,.!?\s]+(?:make that|I mean(?:t)?|let['’]s do))?|no[,\s]+I mean(?:t)?|sorry[,\s]+I mean(?:t)?|scratch that|make that|I mean(?:t)?|actually)\b"#,
+        pattern: #"\b(?:actually[\s,–—-]+no(?:[,.!?\s]+(?:make that|I mean(?:t)?|let['’]s do))?|no[,\s]+I mean(?:t)?|sorry[,\s]+I mean(?:t)?|scratch that|never mind|make that|I mean(?:t)?|actually)\b"#,
         options: .caseInsensitive)
     private static let token = try! NSRegularExpression(
         pattern: #"[\p{L}\p{M}\p{N}]+(?:['’:\-][\p{L}\p{M}\p{N}]+)*"#)
@@ -57,12 +57,13 @@ enum Backtrack {
             let following = source.substring(with: NSRange(location: cursor, length: end - cursor))
             let after = following.drop(while: { $0.unicodeScalars.allSatisfy(trim.contains) })
             let spoken = original.lowercased()
-            guard let revised = revise(result, marker: spoken, after: String(after.prefix(200)),
+            let phrase = firstPhrase(after)
+            guard let revised = revise(result, marker: spoken, after: String(phrase.prefix(200)),
                                        trailing: end == source.length,
                                        hasPause: following.first(where: { !$0.isWhitespace })?.isPunctuation == true)
             else { result += original; continue }
-            if let substituted = substituteValue(in: result, keeping: revised, replacement: after) {
-                result = substituted
+            if let substituted = substituteValue(in: result, keeping: revised, replacement: phrase) {
+                result = substituted + after[phrase.endIndex...]
                 cursor = end
                 continue
             }
@@ -78,6 +79,16 @@ enum Backtrack {
             }
         }
         return result + source.substring(from: cursor)
+    }
+
+    /// Unrelated sentences later in a long hold must not change how a short
+    /// revision is interpreted. Keep decimal points and dotted names intact.
+    private static func firstPhrase(_ text: Substring) -> Substring {
+        for i in text.prefix(200).indices where ".!?;".contains(text[i]) {
+            let end = text.index(after: i)
+            if end == text.endIndex || text[end].isWhitespace { return text[..<end] }
+        }
+        return text
     }
 
     /// If only a value was restated, keep its existing qualifiers.
@@ -111,7 +122,7 @@ enum Backtrack {
         let left = nearby.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let last = left.last, !"\"“‘'".contains(last) else { return nil }
         let paused = ",.?!;:–—-…".contains(last)
-        let scratch = marker == "scratch that"
+        let scratch = marker == "scratch that" || marker == "never mind"
         let soft = ["actually", "make that", "i mean", "i meant"].contains(marker)
         if soft && !paused { return nil }
         let body = String(left.reversed().drop(while: { ",.?!;:–—-…".contains($0) }).reversed())
@@ -127,7 +138,8 @@ enum Backtrack {
              "make","makes","made","get","got","see","found","want","wanting"].contains(tail.value) {
             return nil
         }
-        if !paused && !hasPause && scratch && !new.isEmpty { return nil }
+        if scratch && !hasPause && !new.isEmpty { return nil }
+        if marker == "never mind" && !paused { return nil }
         let leading = String(nearby.prefix(while: \.isWhitespace))
         let base = String(previous.dropLast(nearby.count)) + leading + String(body[..<start])
         func keep(_ word: Word) -> String {

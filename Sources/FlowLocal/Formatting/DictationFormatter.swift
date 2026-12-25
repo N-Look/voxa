@@ -52,7 +52,7 @@ struct DictationFormatter {
         pattern: #"[ \t,]*\b(?:question mark|exclamation (?:point|mark)|full stop|period|comma|semi[ -]?colon|colon|em[ -]?dash)\b[.,!? \t]*"#,
         options: .caseInsensitive)
     private static let ordinals = try! NSRegularExpression(
-        pattern: #"(?<![\p{L}\p{N}_])(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|number (?:one|two|three|four|five|six|seven|eight|nine|ten|\d+))\b[,.): \t]*"#,
+        pattern: #"(?<![\p{L}\p{N}_])(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|number (?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)|(?:[1-9]|10)(?=[.)][ \t]))\b[,.): \t]*"#,
         options: .caseInsensitive)
 
     private static func removeHesitations(_ input: String) -> String {
@@ -95,7 +95,8 @@ struct DictationFormatter {
             let name = trigger.trimmingCharacters(in: CharacterSet(charactersIn: ".,): \t"))
             let i = markers.count
             guard i < names.count else { break }
-            guard name == names[i] || name == "number " + numbers[i] || name == "number \(i + 1)" else {
+            guard name == names[i] || name == "number " + numbers[i] ||
+                    name == "number \(i + 1)" || name == String(i + 1) else {
                 continue
             }
             let before = source.substring(to: match.range.location).trimmingCharacters(in: .whitespaces)
