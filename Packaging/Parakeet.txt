@@ -1,0 +1,9 @@
+Flow Local uses the English Parakeet TDT 0.6B v2 speech model from NVIDIA.
+https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2
+
+Core ML conversion and quantization by Fluid Inference
+https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml/tree/ee09c569f73759e6d44c9bd16766f477b2b36d39
+
+The included four models and vocabulary are unmodified files from this conversion.
+Model license: Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/

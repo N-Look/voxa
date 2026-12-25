@@ -1,6 +1,6 @@
 APP := build/Flow Local.app
 SIGN_IDENTITY ?= $(if $(wildcard .signing-identity),$(shell cat .signing-identity),-)
-.PHONY: app run test speech-test
+.PHONY: app run test speech-test parakeet
 
 app: build/AppIcon.icns
 	swift build -c release
@@ -8,8 +8,12 @@ app: build/AppIcon.icns
 	install -m 755 .build/release/FlowLocal "$(APP)/Contents/MacOS/FlowLocal"
 	cp Packaging/Info.plist "$(APP)/Contents/"
 	cp build/AppIcon.icns "$(APP)/Contents/Resources/"
+	sh Packaging/Parakeet.sh embed "$(APP)/Contents/Resources/Parakeet"
 	codesign --force --options runtime --sign "$(SIGN_IDENTITY)" --entitlements Packaging/FlowLocal.entitlements "$(APP)"
 	codesign --verify --strict "$(APP)"
+
+parakeet:
+	sh Packaging/Parakeet.sh fetch
 
 build/AppIcon.icns: Packaging/Icon.swift
 	mkdir -p build/AppIcon.iconset
