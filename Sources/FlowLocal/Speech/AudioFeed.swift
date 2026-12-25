@@ -87,10 +87,14 @@ final class AudioFeed: Sendable {
     }
 
     private static func level(_ buffer: AVAudioPCMBuffer) -> Float {
-        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
-        var rms: Float = 0
-        vDSP_rmsqv(samples, vDSP_Stride(buffer.stride), &rms, vDSP_Length(buffer.frameLength))
-        return max(0, min(1, (20 * log10(max(rms, 0.000_001)) + 60) / 50))
+        guard let channels = buffer.floatChannelData, buffer.frameLength > 0 else { return 0 }
+        var loudest: Float = 0
+        for channel in 0..<Int(buffer.format.channelCount) {
+            var rms: Float = 0
+            vDSP_rmsqv(channels[channel], vDSP_Stride(buffer.stride), &rms, vDSP_Length(buffer.frameLength))
+            loudest = max(loudest, rms)
+        }
+        return max(0, min(1, (20 * log10(max(loudest, 0.000_001)) + 60) / 50))
     }
 }
 
@@ -104,6 +108,7 @@ private final class Resampler: @unchecked Sendable {
             converter = nil
         } else {
             guard let instance = AVAudioConverter(from: source, to: target) else { throw SpeechFailure.audio }
+            if source.channelCount > 1 && target.channelCount == 1 { instance.downmix = true }
             converter = instance
         }
     }

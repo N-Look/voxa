@@ -5,6 +5,29 @@ import XCTest
 
 final class SpeechFixtureTests: XCTestCase {
     @MainActor
+    func testSpeechOnSecondChannelReachesMeterAndMonoRecognizer() async throws {
+        let source = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let target = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let feed = AudioFeed()
+        let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 4_800))
+        pcm.frameLength = 4_800
+        let channels = try XCTUnwrap(pcm.floatChannelData)
+        channels[0].update(repeating: 0, count: 4_800)
+        for i in 0..<4_800 { channels[1][i] = 0.2 * sin(Float(i) * 0.08) }
+        var meter: Float = 0
+        let inputs = try feed.inputs(from: source, to: target) { meter = $0 }
+        feed.append(pcm)
+        feed.finish()
+        var peak: Float = 0
+        for try await input in inputs {
+            let channel = try XCTUnwrap(input.buffer.floatChannelData)[0]
+            for i in 0..<Int(input.buffer.frameLength) { peak = max(peak, abs(channel[i])) }
+        }
+        XCTAssertGreaterThan(meter, 0.4)
+        XCTAssertGreaterThan(peak, 0.04)
+    }
+
+    @MainActor
     private func makeFixture(_ text: String, at fixture: URL) async throws {
         try XCTSkipUnless(
             ProcessInfo.processInfo.environment["FLOW_LOCAL_SPEECH_TEST"] == "1",
