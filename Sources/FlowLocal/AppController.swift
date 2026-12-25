@@ -29,6 +29,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
     private var sampleTimer: Task<Void, Never>?
     private var sleeping = false
     private var runningSample = false
+    private var formatter = DictationFormatter(.read())
+    private var recent: (original: String, inserted: String)?
+    private var expiry: Task<Void, Never>?
+    @Published var settings = DictationSettings.read() {
+        didSet {
+            settings.save()
+            formatter = DictationFormatter(settings)
+            if !settings.recoverLast { forgetRecent() }
+        }
+    }
 
     @Published private(set) var engine: SpeechEngine?
     @Published private(set) var preferParakeet = ParakeetService.bundledModel != nil
@@ -55,6 +65,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
         key.onPress = { [weak self] in self?.pressed() }
         key.onRelease = { [weak self] in self?.coordinator.release() }
         coordinator.onEvent = { [weak self] event in self?.render(event) }
+        coordinator.onProcessed = { [weak self] in self?.remember(original: $0, inserted: $1) }
         chooseShortcut(shortcut)
         observeInterruptions()
         checkEngine()
@@ -71,6 +82,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
     func applicationWillTerminate(_ notification: Notification) {
         key.close()
         sleeping = true
+        forgetRecent()
         coordinator.interrupt()
         LocalPaste.restoreIfNeeded()
         dismiss?.cancel()
@@ -182,13 +194,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
         let originalPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // Start buffering before cross-process queries. A slow editor must not
         // eat the first words, and an app switch must not retarget the hold.
-        coordinator.press(speech: speech) { [weak self] in
+        coordinator.press(speech: speech, formatter: runningSample ? nil : formatter) { [weak self] in
             guard let originalPID, NSWorkspace.shared.frontmostApplication?.processIdentifier == originalPID
             else { return (nil, "The active app changed.") }
             let destination = Destination.capture()
             self?.panel.move(to: destination.target?.screen)
             return (destination.target, destination.problem)
         }
+    }
+
+    private func remember(original: String, inserted: String) {
+        forgetRecent()
+        guard settings.recoverLast, !sleeping else { return }
+        recent = (original, inserted)
+        expiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            self?.forgetRecent()
+        }
+    }
+
+    @objc private func forgetRecent() {
+        expiry?.cancel()
+        expiry = nil
+        recent = nil
     }
 
     func toggleTest() {
@@ -309,6 +337,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
             _ = add(busy ? "Finishing…" : title)
         }
         if !accessibility { _ = add("Copy only · Allow Accessibility to paste") }
+        if let recent, !sleeping, !busy {
+            menu.addItem(.separator())
+            if !recent.inserted.isEmpty {
+                _ = add("Copy Last Dictation", #selector(copyRecent))
+            }
+            if recent.inserted != recent.original {
+                _ = add("Copy Original Before Cleanup", #selector(copyOriginal))
+            }
+            _ = add("Forget Last Dictation", #selector(forgetRecent))
+        }
         if !coordinator.uninserted.isEmpty {
             menu.addItem(.separator())
             _ = add("Not pasted or unconfirmed")
@@ -334,14 +372,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
     @objc private func copyResult(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? UUID,
               let result = coordinator.uninserted.first(where: { $0.id == id }) else { return }
+        if copyText(result.text) { coordinator.forget(id); updateIcon() }
+    }
+
+    @objc private func copyRecent() {
+        if let recent { _ = copyText(recent.inserted) }
+    }
+
+    @objc private func copyOriginal() {
+        if let recent { _ = copyText(recent.original) }
+    }
+
+    private func copyText(_ text: String) -> Bool {
+        guard !sleeping, !text.isEmpty else { return false }
         let pasteboard = NSPasteboard.general
         pasteboard.prepareForNewContents(with: .currentHostOnly)
-        if pasteboard.setString(result.text, forType: .string) {
-            coordinator.forget(id)
-            updateIcon()
+        if pasteboard.setString(text, forType: .string) {
             showNotice("Copied on this Mac.")
+            return true
         } else {
-            showNotice("Copy failed. The text is still available in the menu bar.")
+            showNotice("Copy failed. Check clipboard access.")
+            return false
         }
     }
 
@@ -384,6 +435,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, Obse
 
     @objc private func suspend() {
         sleeping = true
+        forgetRecent()
         disarmTest()
         dismiss?.cancel()
         key.reset()

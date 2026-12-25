@@ -3,6 +3,56 @@ import XCTest
 
 final class HoldCoordinatorTests: XCTestCase {
     @MainActor
+    func testRawPreviewIsOnlyCleanedOnceOnRelease() async throws {
+        let rig = HoldFixture()
+        var originals: [String] = []
+        var completed: [String] = []
+        rig.holds.onProcessed = { originals.append($0); completed.append($1) }
+        let speech = ControlledSpeech()
+        rig.holds.press(speech: speech, target: FakeTarget(rig.field),
+                        formatter: DictationFormatter(DictationSettings()))
+        try await waitFor { rig.events.last == .listening }
+        let raw = "Um, please review Tuesday, actually no, Thursday."
+        speech.emit(raw)
+        XCTAssertEqual(rig.events.last, .transcript(raw, settled: ""))
+        XCTAssertTrue(originals.isEmpty)
+        try await rig.release(speech)
+        try await speech.finish(raw)
+        try await waitFor { !rig.holds.busy }
+        XCTAssertEqual(originals, [raw])
+        XCTAssertEqual(completed, ["Please review Thursday."])
+        XCTAssertEqual(rig.field.attempts, completed)
+        let scratched = ControlledSpeech()
+        rig.holds.press(speech: scratched, target: FakeTarget(rig.field),
+                        formatter: DictationFormatter(DictationSettings()))
+        try await waitFor { rig.events.last == .listening }
+        try await rig.release(scratched)
+        try await scratched.finish("Remove this. Scratch that.")
+        try await waitFor { !rig.holds.busy }
+        XCTAssertEqual(originals.count, 2)
+        XCTAssertEqual(completed.last, "")
+        XCTAssertEqual(rig.field.attempts.count, 1)
+        XCTAssertTrue(rig.holds.uninserted.isEmpty)
+    }
+
+    @MainActor
+    func testEscapeDiscardsOnlyCurrentHoldWithoutQueuingRecoveryText() async throws {
+        let rig = HoldFixture()
+        let first = try await rig.begin()
+        try await rig.release(first)
+        let second = try await rig.begin()
+        second.emit("discard")
+        rig.holds.cancelCurrent()
+        rig.holds.release()
+        second.emit("late result")
+        XCTAssertEqual(second.cancelCount, 1)
+        try await first.finish("keep this")
+        try await waitFor { !rig.holds.busy }
+        XCTAssertTrue(rig.holds.uninserted.isEmpty)
+        XCTAssertEqual(rig.field.attempts, ["keep this"])
+    }
+
+    @MainActor
     func testCaptureRunsAfterAudioStartsAndCancelledStartupNeverReadsAnEditor() async throws {
         let rig = HoldFixture()
         let speech = ControlledSpeech()

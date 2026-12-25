@@ -47,13 +47,17 @@ final class HoldCoordinator<Target: InsertionTarget> {
         var phase = Phase.starting
         var text = ""
         var failure: String?
+        var original: String?
+        let formatter: DictationFormatter?
         let speech: any SpeechSession
         var target: Target?
         var unavailableReason: String?
-        init(_ speech: any SpeechSession, _ target: Target?, _ unavailableReason: String?) {
+        init(_ speech: any SpeechSession, _ target: Target?, _ unavailableReason: String?,
+             _ formatter: DictationFormatter?) {
             self.speech = speech
             self.target = target
             self.unavailableReason = unavailableReason
+            self.formatter = formatter
         }
     }
 
@@ -63,13 +67,15 @@ final class HoldCoordinator<Target: InsertionTarget> {
     private var nextNotice: String?
     private(set) var uninserted: [UninsertedText] = []
     var onEvent: (HoldEvent) -> Void = { _ in }
+    var onProcessed: (String, String) -> Void = { _, _ in }
     var busy: Bool { !queue.isEmpty }
     var isHolding: Bool { active != nil }
 
     func press(speech: any SpeechSession, target: Target? = nil, unavailableReason: String? = nil,
+               formatter: DictationFormatter? = nil,
                capture: (() -> (Target?, String?))? = nil) {
         guard active == nil else { return }
-        let take = Take(speech, target, unavailableReason)
+        let take = Take(speech, target, unavailableReason, formatter)
         queue.append(take)
         active = take
         onEvent(.preparing)
@@ -124,13 +130,32 @@ final class HoldCoordinator<Target: InsertionTarget> {
                     self.fail(take, reason: "Couldn’t finish the last words.")
                     return
                 }
-                take.text = text
+                if let formatter = take.formatter, !text.isEmpty {
+                    take.original = text
+                    take.text = formatter.format(text)
+                    if take.text != text && self.queue.last === take {
+                        self.onEvent(.transcript(take.text, settled: take.text))
+                    }
+                } else {
+                    take.text = text
+                }
                 take.phase = .complete
                 self.drain()
             } catch {
                 self.fail(take, reason: error.localizedDescription)
             }
         }
+    }
+
+    /// Explicit cancellation discards only the current hold. Older released
+    /// takes keep their place in the insertion queue.
+    func cancelCurrent() {
+        guard let take = active else { return }
+        active = nil
+        take.phase = .complete
+        take.text = ""
+        take.speech.cancel()
+        drain()
     }
 
     func interrupt() {
@@ -167,6 +192,10 @@ final class HoldCoordinator<Target: InsertionTarget> {
         guard insertion == nil else { return }
         while let take = queue.first, take.phase == .complete {
             let text = take.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let original = take.original, take.failure == nil {
+                onProcessed(original, text)
+                take.original = nil
+            }
             if !text.isEmpty, take.failure == nil, let target = take.target {
                 insertion = Task { [weak self] in
                     let result: InsertionResult
