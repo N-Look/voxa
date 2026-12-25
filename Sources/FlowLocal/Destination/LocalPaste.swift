@@ -69,14 +69,28 @@ enum LocalPaste {
         current = nil
     }
 
+    /// Do not spend the two-second release timeout on another dictation.
+    /// It is common to press again while a previous final result is arriving.
+    struct ReleaseWait {
+        private var deadline: ContinuousClock.Instant
+        init(start: ContinuousClock.Instant) { deadline = start + .seconds(2) }
+
+        mutating func expired(at now: ContinuousClock.Instant, anotherHold: Bool) -> Bool {
+            if anotherHold { deadline = now + .seconds(2) }
+            return now >= deadline
+        }
+    }
+
     /// Keyboard events are directed only to the verified local process.
     /// Never send Return and never fall back to a second write after posting.
-    static func perform(_ text: String, pid: pid_t, validate: () -> Bool,
+    static func perform(_ text: String, pid: pid_t, validate: () -> Bool, anotherHold: () -> Bool,
                         didPaste: () -> Bool) async -> InsertionResult {
-        let deadline = ContinuousClock.now + .seconds(2)
+        var wait = ReleaseWait(start: .now)
         while !shortcutReleased {
             if Task.isCancelled { return .refused }
-            guard ContinuousClock.now < deadline else { return .blocked("Release all shortcut keys to paste.") }
+            if wait.expired(at: .now, anotherHold: anotherHold()) {
+                return .blocked("Release all shortcut keys to paste.")
+            }
             do { try await Task.sleep(for: .milliseconds(15)) } catch { return .refused }
         }
         guard !Task.isCancelled, validate() else { return .refused }

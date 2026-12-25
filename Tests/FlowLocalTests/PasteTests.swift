@@ -3,6 +3,16 @@ import XCTest
 @testable import FlowLocal
 
 final class PasteTests: XCTestCase {
+    func testSecondHoldDoesNotUseUpFirstPasteTimeout() {
+        let start = ContinuousClock.now
+        var wait = LocalPaste.ReleaseWait(start: start)
+        XCTAssertFalse(wait.expired(at: start + .seconds(1), anotherHold: false))
+        XCTAssertFalse(wait.expired(at: start + .seconds(2), anotherHold: true))
+        XCTAssertFalse(wait.expired(at: start + .seconds(15), anotherHold: true))
+        XCTAssertFalse(wait.expired(at: start + .seconds(16), anotherHold: false))
+        XCTAssertTrue(wait.expired(at: start + .seconds(17), anotherHold: false))
+    }
+
     func testCodexAlwaysUsesPasteRegardlessOfAdvertisedAXSupport() {
         for canReplace in [true, false] {
             for exact in [true, false] {

@@ -245,6 +245,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
                 return (.practice(target), nil)
             }
             let destination = Destination.capture()
+            destination.target?.anotherHold = { [weak self] in self?.coordinator.isHolding == true }
             self?.panel.move(to: destination.target?.screen)
             return (destination.target.map(EditorTarget.external), destination.problem)
         }

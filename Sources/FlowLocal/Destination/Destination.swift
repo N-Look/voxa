@@ -22,6 +22,7 @@ final class Destination {
     private var attempted = false
     private var inserted: InsertionPoint?
     private var insertedRange: NSRange?
+    var anotherHold: () -> Bool = { false }
 
     private init(pid: pid_t, window: AXUIElement, field: AXUIElement, route: Route,
                  selection: NSRange?, point: InsertionPoint?) {
@@ -153,7 +154,7 @@ final class Destination {
         let end = point?.afterInserting(replacement)
         if route == .paste {
             let expectedRange = selection.map { NSRange(location: $0.location + replacement.utf16.count, length: 0) }
-            return await LocalPaste.perform(replacement, pid: pid, validate: isCurrent) {
+            return await LocalPaste.perform(replacement, pid: pid, validate: isCurrent, anotherHold: anotherHold) {
                 guard let expectedRange, let result = Self.capture().target,
                       self.sameField(as: result), result.selection == expectedRange,
                       end == nil || result.point == end else { return false }
