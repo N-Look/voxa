@@ -3,7 +3,9 @@ import XCTest
 @testable import FlowLocal
 
 final class ParakeetTests: XCTestCase {
-    static var directory: URL { URL(filePath: ".build/Models/Parakeet") }
+    static var directory: URL {
+        URL(filePath: ProcessInfo.processInfo.environment["FLOW_PARAKEET_MODEL_DIR"] ?? ".build/Models/Parakeet")
+    }
 
     func testEnglishDecoderOnShortHoldAndSilence() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["FLOW_PARAKEET_TEST"] == "1")

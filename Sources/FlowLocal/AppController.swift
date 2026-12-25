@@ -91,7 +91,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         if UserDefaults.standard.bool(forKey: "handsFree") { allowHandsFree(true) }
         observeInterruptions()
         checkEngine()
-        if !UserDefaults.standard.bool(forKey: "seenSetup") || mic != .authorized || !bound {
+        if !UserDefaults.standard.bool(forKey: "seenSetup") || mic != .authorized || !bound
+            || CommandLine.arguments.contains("--settings") {
             showSettings()
         }
     }
