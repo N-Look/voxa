@@ -1,0 +1,141 @@
+import Foundation
+
+struct DictationSettings: Equatable, Codable {
+    enum Cleanup: String, Codable, CaseIterable {
+        case verbatim = "Verbatim", light = "Light", smart = "Smart"
+        var detail: String {
+            switch self {
+            case .verbatim: "Use the recognizer’s original words. Skip formatting, dictionary and snippets."
+            case .light: "Remove clear hesitations like “um” and “uh”. Keep spoken corrections."
+            case .smart: "Also follow clear restarts like “Tuesday, actually no, Thursday”."
+            }
+        }
+    }
+
+    enum Style: String, Codable, CaseIterable {
+        case standard = "Standard", casual = "Casual", lowercase = "Lowercase"
+    }
+
+    var cleanup: Cleanup = .smart
+    var style: Style = .standard
+    var developerVocabulary = true
+    var spokenBreaks = true
+    var spokenMarks = false
+    var numberedLists = true
+    var recoverLast = true
+    var rules: [SpokenRule] = []
+
+    private static let key = "dictation.v1"
+
+    static func read(_ defaults: UserDefaults = .standard) -> Self {
+        guard let data = defaults.data(forKey: key),
+              let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+        return value
+    }
+
+    func save(_ defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.key) }
+    }
+
+    func validationError(for rule: SpokenRule) -> String? {
+        let spoken = rule.spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = rule.written.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard spoken.contains(where: { $0.isLetter || $0.isNumber }) else { return "Enter a spoken word or phrase." }
+        guard !result.isEmpty else { return "Enter the text to insert." }
+        guard spoken.count <= 100, !spoken.contains(where: \.isNewline) else {
+            return "Keep the spoken phrase to one line of up to 100 characters."
+        }
+        if result.count > (rule.kind == .snippet ? 4_000 : 100) {
+            return rule.kind == .snippet ? "Limit a snippet to 4,000 characters." : "Limit a spelling to 100 characters."
+        }
+        if rules.contains(where: { $0.id != rule.id && $0.key == rule.key }) {
+            return "That phrase already has a spelling or snippet."
+        }
+        return nil
+    }
+}
+
+struct SpokenRule: Equatable, Codable, Identifiable {
+    enum Kind: String, Codable { case word, snippet }
+    var id = UUID()
+    var kind: Kind
+    var spoken: String
+    var written: String
+
+    var key: String { Self.key(spoken) }
+
+    static func key(_ text: String) -> String {
+        text.replacingOccurrences(of: "’", with: "'").lowercased()
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+}
+
+/// Literal, Unicode-aware phrase matching. A single pass gives longer matches
+/// priority and prevents an expansion from triggering another replacement.
+struct Vocabulary {
+    private static let spellings = [
+        "API", "APIs", "ChatGPT", "Claude Code", "Codex", "Core ML", "CSS", "GitHub",
+        "GitLab", "HTML", "HTTP", "HTTPS", "iOS", "iPadOS", "JavaScript", "JSON", "macOS",
+        "Markdown", "Node.js", "OpenAI", "Parakeet", "PostgreSQL", "Python", "React Native",
+        "SQL", "SwiftUI", "TypeScript", "URL", "URLs", "VS Code", "WebKit", "Wi-Fi",
+        "Wispr Flow", "Xcode", "YAML"
+    ]
+    private static let variants = [
+        "chat gpt": "ChatGPT", "git hub": "GitHub", "open ai": "OpenAI", "swift ui": "SwiftUI",
+        "mac os": "macOS", "type script": "TypeScript", "java script": "JavaScript",
+        "whisper flow": "Wispr Flow", "wisprflow": "Wispr Flow", "perikeet": "Parakeet",
+        "x code": "Xcode", "vs code": "VS Code"
+    ]
+
+    private let entries: [String: String]
+    private let expression: NSRegularExpression?
+    private let standalone: [String: String]
+
+    init(_ settings: DictationSettings) {
+        var phrases: [String: String] = [:]
+        if settings.developerVocabulary {
+            for name in Self.spellings { phrases[SpokenRule.key(name)] = name }
+            for (key, value) in Self.variants { phrases[key] = value }
+        }
+        var snippets: [String: String] = [:]
+        for rule in settings.rules where !rule.key.isEmpty {
+            phrases[rule.key] = rule.written
+            if rule.kind == .snippet { snippets[rule.key] = rule.written }
+        }
+        entries = phrases
+        standalone = snippets
+        let alternatives = phrases.keys.sorted { $0.count > $1.count }.map { key in
+            NSRegularExpression.escapedPattern(for: key)
+                .replacingOccurrences(of: " ", with: #"[ \t]+"#)
+                .replacingOccurrences(of: "'", with: "['’]")
+        }.joined(separator: "|")
+        let word = #"[\p{L}\p{M}\p{N}_]"#
+        expression = alternatives.isEmpty ? nil : try? NSRegularExpression(
+            pattern: "(?<!\(word))(?:\(alternatives))(?!\(word))", options: .caseInsensitive
+        )
+    }
+
+    func expand(_ text: String) -> String {
+        let cue = text.trimmingCharacters(in: CharacterSet(charactersIn: ".,!?…").union(.whitespacesAndNewlines))
+        if let snippet = standalone[SpokenRule.key(cue)] { return snippet }
+        guard let expression else { return text }
+        return text.replacingMatches(expression) { match in entries[SpokenRule.key(match)] ?? match }
+    }
+}
+
+extension String {
+    func replacingMatches(_ regex: NSRegularExpression, with transform: (String) -> String) -> String {
+        let source = self as NSString
+        let matches = regex.matches(in: self, range: NSRange(location: 0, length: source.length))
+        guard !matches.isEmpty else { return self }
+        var result = ""
+        var index = 0
+        for match in matches {
+            result += source.substring(with: NSRange(location: index, length: match.range.location - index))
+            result += transform(source.substring(with: match.range))
+            index = NSMaxRange(match.range)
+        }
+        result += source.substring(from: index)
+        return result
+    }
+}
