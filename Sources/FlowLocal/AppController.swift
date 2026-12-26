@@ -281,7 +281,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             showNotice("My Voice is busy. Try again when setup finishes.")
             return
         }
-        corrections.stop(accept: true)
+        corrections.finishEditing()
         refreshPermissions()
         let speech: any SpeechSession
         if testNextHold {

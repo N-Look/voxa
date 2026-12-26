@@ -153,7 +153,7 @@ struct CorrectionProbe {
 @MainActor
 final class CorrectionObserver {
     private var task: Task<Void, Never>?
-    private var candidate: SpellingCorrection?
+    private var verified: CorrectionProbe?
     private var accepted: ((SpellingCorrection) -> Void)?
     private let interval: Duration
     private let settle: Duration
@@ -175,7 +175,9 @@ final class CorrectionObserver {
                 if !Task.isCancelled { self?.stop() }
                 return
             }
+            self?.verified = probe
             var previous = probe.span.original
+            var candidate: SpellingCorrection?
             var changed = ContinuousClock.now
             while !Task.isCancelled, ContinuousClock.now < deadline {
                 do { try await Task.sleep(for: interval) } catch { return }
@@ -183,9 +185,10 @@ final class CorrectionObserver {
                 if previous != current {
                     changed = .now
                     previous = current
-                    self.candidate = SpellingCorrection.detect(original: probe.span.original, edited: current)
-                } else if self.candidate != nil, ContinuousClock.now - changed >= settle {
-                    self.stop(accept: true)
+                    candidate = SpellingCorrection.detect(original: probe.span.original, edited: current)
+                } else if let candidate, ContinuousClock.now - changed >= settle {
+                    self.stop()
+                    onCorrection(candidate)
                     return
                 }
             }
@@ -193,12 +196,27 @@ final class CorrectionObserver {
         }
     }
 
-    func stop(accept: Bool = false) {
+    /// A new hold can arrive between polls, immediately after the user
+    /// finished typing or undid a change. Verify the latest text without
+    /// delaying the microphone or using a half-typed cached candidate.
+    func finishEditing() {
+        guard let probe = verified, let handler = accepted else { stop(); return }
+        stop()
+        task = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            let text = await probe.read()
+            guard let self, !Task.isCancelled else { return }
+            self.stop()
+            if let text, let edit = SpellingCorrection.detect(original: probe.span.original, edited: text) {
+                handler(edit)
+            }
+        }
+    }
+
+    func stop() {
         task?.cancel()
         task = nil
-        let result = candidate, handler = accepted
-        candidate = nil
+        verified = nil
         accepted = nil
-        if accept, let result { handler?(result) }
     }
 }

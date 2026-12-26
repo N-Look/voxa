@@ -109,7 +109,35 @@ final class CorrectionLearningTests: XCTestCase {
             }
             observer.watch(probe) { _ in XCTFail("Learned from a transient edit") }
             try await Task.sleep(for: .milliseconds(120))
-            observer.stop(accept: true)
+            observer.finishEditing()
+        }
+    }
+
+    @MainActor
+    func testImmediateNextHoldReadsTheFinishedEditAndRespectsUndo() async throws {
+        let original = "Ask Jon."
+        let span = try XCTUnwrap(CorrectionSpan(text: original, end: InsertionPoint(
+            range: NSRange(location: original.utf16.count, length: 0), documentLength: original.utf16.count)!))
+        let observer = CorrectionObserver(interval: .milliseconds(10), settle: .seconds(5))
+        for ending in ["Ask John.", original, nil] {
+            var reads = 0
+            var current: String? = original
+            var edits: [SpellingCorrection] = []
+            observer.watch(CorrectionProbe(span: span) {
+                reads += 1
+                return current
+            }) { edits.append($0) }
+            let deadline = ContinuousClock.now + .seconds(1)
+            while reads == 0 && .now < deadline { await Task.yield() }
+            current = "Ask Jo."
+            while reads < 2 && .now < deadline { try await Task.sleep(for: .milliseconds(1)) }
+            XCTAssertGreaterThanOrEqual(reads, 2)
+            current = ending
+            let initial = reads
+            observer.finishEditing()
+            while reads == initial && .now < deadline { await Task.yield() }
+            XCTAssertEqual(reads, initial + 1)
+            XCTAssertEqual(edits, ending == "Ask John." ? [.init(heard: "Jon", written: "John")] : [])
         }
     }
 }
