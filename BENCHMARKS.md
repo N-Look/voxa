@@ -1,5 +1,11 @@
 # Speech and reliability checks
 
+## Flow Local 0.4.1
+
+All 44 focused release checks passed, covering the overlay, shortcuts, sound effects, insertion and practice editor. The debug run with settings layouts passed 97 tests and skipped 16 opt-in tests. The app and both model manifests verified. Its signing requirement matched 0.4.0. The existing Core ML shape diagnostic appeared during release tests without a test failure.
+
+On this Mac the running idle waveform rested 2 points above the bottom edge. When the auto-hidden Dock rose 65 points, the waveform moved up to 73 points, then returned to 2 as the Dock hid. The Dock draws above the overlay during movement. Off-screen tests replayed measured Dock positions and checked that the transcript and finish button stay together. They also checked hover feedback, background opacity and label-free hands-free recording. No microphone recording was needed.
+
 ## Flow Local 0.4.0
 
 The signed 0.4.0 app passed strict signature checks and both bundled model manifest checks. Its signing requirement matched 0.3.0. With IP networking denied to the optimized test host, 107 tests passed and the two optional public dataset benchmarks were skipped. Core ML again logged an E5RT shape diagnostic. Both speech and speaker checks completed.

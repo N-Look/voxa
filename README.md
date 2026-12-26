@@ -16,6 +16,8 @@ Private English dictation for macOS 26. Hold a shortcut to talk or double-tap it
 - **Escape** cancels the active take when available. The waveform menu also offers **Cancel Dictation**. **Finish and Paste** ends normally. **Stop Listening** stops automatic insertion and keeps any available words for manual copy.
 - **Dictation → Sound effects** controls the start, finish and cancel sounds. The finish sound marks the end of microphone capture. Pasting can take another moment. **Idle indicator** hides or shows the small waveform between dictations. An amber dot means setup is incomplete or Flow Local is getting ready. Both switches start on.
 
+The idle waveform sits two points above the bottom edge. The waveform, live text and checkmark rise with the Dock and return when it hides. In hands-free mode, the checkmark replaces the visible status label. VoiceOver still reports the recording state. The translucent black background becomes opaque when Reduce Transparency or Increase Contrast is enabled.
+
 ### Using Fn / Globe
 
 Choose **Dictation → Keyboard shortcut → Fn / Globe**. Use **Enable Fn** if macOS requires Input Monitoring. macOS can also use this key for emoji, input switching or Apple Dictation. Click **Keyboard Settings** beside the shortcut, then set **Press 🌐 key to → Do Nothing**. Check the Dictation shortcut on the same page if Apple Dictation still starts on a double press. The app itself leaves system keyboard preferences alone. See [Apple’s Keyboard settings guide](https://support.apple.com/guide/mac-help/kbdm162/mac).
@@ -71,6 +73,8 @@ Flow Local runs without a server, cloud account or API key. It stores preference
 
 Only the Fn option subscribes to modifier changes and, when already permitted, the Apple keyboard’s Globe usage. It checks Fn press and release without collecting typed characters. Switching to any other shortcut closes those listeners.
 
+While the overlay is visible, it checks pointer proximity to the bottom edge and uses existing Accessibility access to read the Dock’s position and size. It never reads the names of Dock items or records pointer positions. Without that access, the overlay uses the visible work area and stays behind the Dock.
+
 Accessibility checks the foreground app, window and control. Where supported, Flow Local checks the selection and reads up to two characters on the left and one on the right for spacing. Optional correction learning also checks the bounded range described above. Native direct insertion leaves the clipboard alone. For Codex and fields without direct selection replacement, Flow Local briefly places plain text on the current Mac’s clipboard, sends Command-V to the checked process and restores prior items unless the clipboard changed. Inaccessible, concealed, promised or very large clipboard data can prevent this. Manual copy replaces clipboard contents. Clipboard managers and destination apps may retain or sync text.
 
 ## Build and roll back
@@ -80,8 +84,8 @@ Use macOS 26 and Xcode 26 with Swift 6.2. There are no Swift package dependencie
 ```sh
 make parakeet       # Optional one-time download, about 464 MB
 make voice          # Optional one-time download for My Voice, about 95 MB unpacked
-make app APP="build/0.4.0/Flow Local.app"
-open "build/0.4.0/Flow Local.app" --args --settings
+make app APP="build/0.4.1/Flow Local.app"
+open "build/0.4.1/Flow Local.app" --args --settings
 ```
 
 A checkout without either download builds with Apple speech alone. Build commands verify SHA-256 hashes and cache models under `.build/Models`. The app bundles the verified weights and has no downloader. Parakeet uses the [Fluid Inference Core ML conversion](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml) of [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2). My Voice uses [VoxLock Core ML](https://huggingface.co/AuWhale/auwhale-voxlock-coreml) and [ECAPA-TDNN Core ML](https://huggingface.co/enzolabs/ecapa-tdnn-coreml). See [speech attribution](Packaging/Parakeet.txt) and [voice attribution](Packaging/Voice.txt).
@@ -90,17 +94,17 @@ This checkout uses the certificate fingerprint in the Git-ignored `.signing-iden
 
 Packaging verifies a separate bundle before swapping it into place. A successful replacement prints the path to the previous signed copy under `.build/Packages`. Keep the build and project on the same volume. Save any pending manual copies before quitting. Only run one version at a time.
 
-To roll back, quit 0.4.0 and open the preserved `build/0.3.0/Flow Local.app`. Both versions support the same history and voice files. Changing versions leaves the system Globe key setting in place.
+To roll back, quit 0.4.1 and open the preserved `build/0.4.0/Flow Local.app`. Both versions support the same history and voice files. Changing versions leaves the system Globe key setting in place.
 
 For a separate rollback build from the previous source tag, use a worktree.
 
 ```sh
-git worktree add --detach .build/rollback-0.3.0 v0.3.0
-make -C .build/rollback-0.3.0 parakeet voice
-make -C .build/rollback-0.3.0 app SIGN_IDENTITY="$(cat .signing-identity)"
-open ".build/rollback-0.3.0/build/Flow Local.app"
+git worktree add --detach .build/rollback-0.4.0 v0.4.0
+make -C .build/rollback-0.4.0 parakeet voice
+make -C .build/rollback-0.4.0 app SIGN_IDENTITY="$(cat .signing-identity)"
+open ".build/rollback-0.4.0/build/Flow Local.app"
 ```
 
-Use `make test` for fast checks, `make speech-test` for Apple speech or `make check-models` after fetching both sets of models. To verify a specific app and exercise both engines with IP networking blocked for the test host, use `sh Tools/check-offline.sh "build/0.4.0/Flow Local.app"`. These tests use synthetic fixtures and never open the microphone. See [accuracy and reliability checks](BENCHMARKS.md) for measurements and limitations.
+Use `make test` for fast checks, `make speech-test` for Apple speech or `make check-models` after fetching both sets of models. To verify a specific app and exercise both engines with IP networking blocked for the test host, use `sh Tools/check-offline.sh "build/0.4.1/Flow Local.app"`. These tests use synthetic fixtures and never open the microphone. See [accuracy and reliability checks](BENCHMARKS.md) for measurements and limitations.
 
 To remove Flow Local, clear history and delete the voice profile if desired, quit from the waveform menu, remove access in Privacy & Security and move the bundle to the Trash. It installs no background service or login item.
