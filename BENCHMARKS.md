@@ -1,5 +1,11 @@
 # Speech and reliability checks
 
+## Voxa 0.5.1
+
+The blank pill measures 46 × 10 points at rest and 50 × 12 on hover. The checkmark circle measures 22 points across, growing to 24 on hover, inside the same 34 × 34 point click target. Offscreen rendering checks verified the blank center, hover feedback, click targets and waveform appearance and disappearance in both recording modes. The display ignores levels below −48 dBFS and clears after three quiet samples. This threshold only affects the display. Loud background sounds can still move the meter.
+
+The signing requirement matched 0.5.0 and both model manifests verified. The optimized test host ran with IP networking denied. All six preview checks passed, along with layout, editor, shortcut and synthetic speech tests. Overall, 110 passed and nine optional tests were skipped, including speaker filtering, timing and dataset benchmarks. Core ML logged its existing E5RT shape diagnostic. The tests did not open the microphone. After relaunch, one 0.5.1 process was running with the idle control visible and Fn selected.
+
 ## Voxa 0.5.0
 
 The signed build passed strict signature verification and both model manifest checks. Its signing requirement matched Flow Local 0.4.1. With IP networking blocked for the optimized test host, 116 tests passed and the two optional public dataset benchmarks were skipped. Core ML logged the existing E5RT shape diagnostic. Both model suites completed.

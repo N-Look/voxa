@@ -1,8 +1,8 @@
 # Voxa
 
-Private English dictation for macOS 26. Hold a shortcut to talk or double-tap it for hands-free dictation. A small waveform expands into a three-line live preview at the bottom of the screen. It leaves the editor focused. Voxa never presses Return.
+Private English dictation for macOS 26. Hold a shortcut to talk or double-tap it for hands-free dictation. A small black pill expands into a three-line live preview at the bottom of the screen. It leaves the editor focused. Voxa never presses Return.
 
-Voxa is the new name for Flow Local. Version 0.5.0 keeps the same app identifier, signing requirement, settings, dictionary, local history and voice profile. The old name can still appear in macOS permission lists or existing Keychain labels.
+Voxa is the new name for Flow Local. It keeps the same app identifier, signing requirement, settings, dictionary, local history and voice profile. The old name can still appear in macOS permission lists or existing Keychain labels.
 
 ## Start dictating
 
@@ -16,11 +16,11 @@ Voxa chooses the field once when you finish. Leave the selection there until the
 ### Hands-free and sound
 
 - **Hold** your shortcut until you hear the start sound or see **Listening**, then speak. Release to finish and paste. A quick single tap only previews the control. It does not open the microphone.
-- **Double-tap** your shortcut or **click the small waveform** once to start hands-free. Speak after the start sound. The microphone stays on through pauses. Tap the shortcut again or click **✓** to finish and paste once. **Extra hands-free shortcut** also lets you toggle this mode with Control + Option + Shift + Space.
+- **Double-tap** your shortcut or **click the blank pill** above the Dock to start hands-free. Speak after the start sound. The microphone stays on through pauses. Tap the shortcut again or click **✓** to finish and paste once. **Extra hands-free shortcut** also lets you toggle this mode with Control + Option + Shift + Space.
 - **Escape** cancels the active take when available. The waveform menu also offers **Cancel Dictation**. **Finish and Paste** ends normally. **Stop Listening** stops automatic insertion and keeps any available words for manual copy.
-- **Dictation → Sound effects** controls the start, finish and cancel sounds. The finish sound marks the end of microphone capture. Pasting can take another moment. **Idle indicator** hides or shows the small waveform between dictations. An amber dot means setup is incomplete or Voxa is getting ready. Both switches start on.
+- **Dictation → Sound effects** controls the start, finish and cancel sounds. The finish sound marks the end of microphone capture. Pasting can take another moment. **Idle indicator** hides or shows the blank pill between dictations. Both switches start on.
 
-The idle waveform sits two points above the bottom edge. The waveform, live text and checkmark rise with the Dock and return when it hides. In hands-free mode, the checkmark replaces the visible status label. VoiceOver still reports the recording state. The translucent black background becomes opaque when Reduce Transparency or Increase Contrast is enabled.
+The pill sits two points above the bottom edge and grows slightly on hover. It stays blank until you activate it. During dictation the blue bars react to sound and disappear in quiet pauses. The transcript stays visible. In hands-free mode, the small checkmark stays available to finish. VoiceOver reports the recording state. The controls rise with the Dock and return when it hides. The translucent black background becomes opaque when Reduce Transparency or Increase Contrast is enabled.
 
 ### Using Fn / Globe
 
@@ -88,8 +88,8 @@ Use macOS 26 and Xcode 26 with Swift 6.2. There are no Swift package dependencie
 ```sh
 make parakeet       # Optional one-time download, about 464 MB
 make voice          # Optional one-time download for My Voice, about 95 MB unpacked
-make app APP="build/0.5.0/Voxa.app"
-open "build/0.5.0/Voxa.app" --args --settings
+make app APP="build/0.5.1/Voxa.app"
+open "build/0.5.1/Voxa.app" --args --settings
 ```
 
 A checkout without either download builds with Apple speech alone. Build commands verify SHA-256 hashes and cache models under `.build/Models`. The app bundles the verified weights and has no downloader. Parakeet uses the [Fluid Inference Core ML conversion](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml) of [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2). My Voice uses [VoxLock Core ML](https://huggingface.co/AuWhale/auwhale-voxlock-coreml) and [ECAPA-TDNN Core ML](https://huggingface.co/enzolabs/ecapa-tdnn-coreml). See [speech attribution](Packaging/Parakeet.txt) and [voice attribution](Packaging/Voice.txt).
@@ -98,17 +98,17 @@ This checkout uses the certificate fingerprint in the Git-ignored `.signing-iden
 
 Packaging verifies a separate bundle before swapping it into place. A successful replacement prints the path to the previous signed copy under `.build/Packages`. Keep the build and project on the same volume. Save any pending manual copies before quitting. Only run one version at a time.
 
-To roll back, quit 0.5.0 and open the preserved `build/0.4.1/Flow Local.app`. Both versions support the same history and voice files. Changing versions leaves the system Globe key setting in place.
+To roll back, quit 0.5.1 and open the preserved `build/0.5.0/Voxa.app`. Both versions support the same history and voice files. Changing versions leaves the system Globe key setting in place.
 
 For a separate rollback build from the previous source tag, use a worktree.
 
 ```sh
-git worktree add --detach .build/rollback-0.4.1 v0.4.1
-make -C .build/rollback-0.4.1 parakeet voice
-make -C .build/rollback-0.4.1 app SIGN_IDENTITY="$(cat .signing-identity)"
-open ".build/rollback-0.4.1/build/Flow Local.app"
+git worktree add --detach .build/rollback-0.5.0 v0.5.0
+make -C .build/rollback-0.5.0 parakeet voice
+make -C .build/rollback-0.5.0 app SIGN_IDENTITY="$(cat .signing-identity)"
+open ".build/rollback-0.5.0/build/Voxa.app"
 ```
 
-Use `make test` for fast checks, `make speech-test` for Apple speech or `make check-models` after fetching both sets of models. To verify a specific app and exercise both engines with IP networking blocked for the test host, use `sh Tools/check-offline.sh "build/0.5.0/Voxa.app"`. These tests use synthetic fixtures and never open the microphone. See [accuracy and reliability checks](BENCHMARKS.md) for measurements and limitations.
+Use `make test` for fast checks, `make speech-test` for Apple speech or `make check-models` after fetching both sets of models. To verify a specific app and exercise both engines with IP networking blocked for the test host, use `sh Tools/check-offline.sh "build/0.5.1/Voxa.app"`. These tests use synthetic fixtures and never open the microphone. See [accuracy and reliability checks](BENCHMARKS.md) for measurements and limitations.
 
 To remove Voxa, clear history and delete the voice profile if desired, quit from the waveform menu, remove access in Privacy & Security and move the bundle to the Trash. It installs no background service or login item.
