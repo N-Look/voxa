@@ -4,7 +4,7 @@ import AppKit
 /// capsule or a hands-free checkmark gets its own tiny mouse target.
 @MainActor
 final class PreviewPanel {
-    private enum Mode { case hidden, idle, active, notice }
+    private enum Mode { case hidden, idle, active, finishing, notice }
     private var mode = Mode.hidden
     private let panel = PassivePanel()
     private let actionPanel = PassivePanel()
@@ -75,13 +75,13 @@ final class PreviewPanel {
     }
 
     func listening(handsFree: Bool, matchingVoice: Bool = false) {
-        guard mode == .active, meter.state != .finishing else { return }
+        guard mode == .active else { return }
         meter.state = matchingVoice ? .matching : .listening
         setHandsFree(handsFree)
     }
 
     func setHandsFree(_ enabled: Bool) {
-        guard mode == .active, meter.state != .finishing else { return }
+        guard mode == .active else { return }
         if meter.state == .listening || meter.state == .handsFree {
             meter.state = enabled ? .handsFree : .listening
         }
@@ -97,23 +97,27 @@ final class PreviewPanel {
     }
 
     func sample(handsFree: Bool = false) {
-        guard mode == .active, meter.state != .finishing else { return }
+        guard mode == .active else { return }
         meter.state = .sample
         setHandsFree(handsFree)
     }
 
     func finishing() {
         guard mode == .active else { return }
-        meter.state = .finishing
+        mode = .finishing
+        meter.isHidden = true
         meter.showsFinish = false
         place()
     }
 
-    func setLevel(_ value: Float) { meter.sample(value) }
+    func setLevel(_ value: Float) {
+        guard mode == .active else { return }
+        meter.sample(value)
+    }
 
     func update(text: String, settled: String) {
-        guard mode == .active else { return }
-        if meter.state == .matching, !text.isEmpty {
+        guard mode == .active || mode == .finishing else { return }
+        if mode == .active, meter.state == .matching, !text.isEmpty {
             meter.state = meter.showsFinish ? .handsFree : .listening
         }
         transcript.update(text: text, settled: settled, width: width)
@@ -121,7 +125,7 @@ final class PreviewPanel {
     }
 
     func notice(_ message: String) {
-        if mode != .active { screen = pointerScreen }
+        if mode != .active && mode != .finishing { screen = pointerScreen }
         mode = .notice
         meter.isHidden = true
         meter.showsFinish = false
@@ -166,8 +170,9 @@ final class PreviewPanel {
             placeButton(start, x: visible.midX, y: base + start.size.height / 2)
             return
         }
-        // Anchor the pill. Additional lines grow upwards, away from the Dock.
-        let pill = meter.isHidden ? .zero : meter.frame.size
+        // Keep the transcript at the same height after the meter disappears
+        // so the final words can settle without jumping down toward the Dock.
+        let pill = mode == .notice ? .zero : meter.frame.size
         let bubble = transcript.isHidden ? .zero : transcript.frame.size
         let gap: CGFloat = pill.height > 0 && bubble.height > 0 ? 8 : 0
         let width = max(pill.width, bubble.width)
@@ -359,7 +364,6 @@ private final class MicrophoneView: Surface {
         case matching = "My Voice"
         case listening = "Listening"
         case handsFree = "Hands-free"
-        case finishing = "Finishing…"
     }
 
     var state: State = .preparing {
@@ -371,25 +375,21 @@ private final class MicrophoneView: Surface {
     }
     private static let barCount = 13
     private var samples = [CGFloat](repeating: 0, count: MicrophoneView.barCount)
-    private static let base = NSSize(width: 140, height: 38)
-    private static let compact = NSSize(width: 100, height: 38)
     var showsFinish = false {
         didSet {
             guard showsFinish != oldValue else { return }
             // Include the whole tick immediately, even when a quick second
             // press arrives before the initial reveal has finished.
             layer?.mask = nil
-            setFrameSize(showsFinish ? Self.compact : Self.base)
             needsDisplay = true
         }
     }
 
     init() {
-        super.init(size: Self.base, radius: 19)
+        super.init(size: NSSize(width: 100, height: 38), radius: 19)
     }
 
-    /// Reveal the meter without stretching its type or animating the native
-    /// window frame, which would move the hit target during a quick tap.
+    /// Reveal the meter without moving the hit target during a quick tap.
     func expand(from size: NSSize) {
         guard let layer, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let mask = CAShapeLayer()
@@ -424,34 +424,19 @@ private final class MicrophoneView: Surface {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        // During capture the waveform is the status. VoiceOver still gets
-        // the state name, including while My Voice is checking the speaker.
-        if state == .finishing {
-            let label = state.rawValue as NSString
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-                .foregroundColor: NSColor.white
-            ]
-            let size = label.size(withAttributes: attrs)
-            label.draw(at: NSPoint(x: (bounds.midX - size.width / 2).rounded(),
-                                   y: (bounds.midY - size.height / 2).rounded()),
-                       withAttributes: attrs)
-            return
-        }
-
         // The first tap can still become a double tap. Turn blue only when
         // recording starts, and keep the resting shape visible in silence.
         (state == .preparing ? NSColor.lightGray : Self.azure).setFill()
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let hasSound = samples.contains { $0 > 0 }
-        let count = showsFinish ? Self.barCount : 2 * Self.barCount - 1
+        let count = showsFinish ? Self.barCount : 19
         let center = count / 2
         let start: CGFloat = showsFinish ? 12 : bounds.midX - CGFloat(center) * 4 - 1.25
         for i in 0..<count {
             // Mirror the newest level out from the center of the held pill.
             // In hands-free mode keep the trace on the left of the checkmark.
             let distance = abs(center - i)
-            let amplitude = samples[showsFinish ? i : center - distance]
+            let amplitude = samples[showsFinish ? i : samples.count - 1 - distance]
             let energy = reduced && hasSound ? (i.isMultiple(of: 2) ? 0.3 : 0.65) : amplitude
             let taper = CGFloat(distance) / CGFloat(center)
             let resting: CGFloat = i.isMultiple(of: 2) ? 4 : 6

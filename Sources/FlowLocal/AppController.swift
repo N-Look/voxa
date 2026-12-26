@@ -562,7 +562,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             _ = add("Stop Listening", #selector(stopListening))
             _ = add("Cancel Dictation", #selector(cancelListening))
         } else {
-            _ = add(busy ? "Finishing…" : title)
+            _ = add(title)
         }
         if !accessibility { _ = add("Copy only · Allow Accessibility to paste") }
         if let recent, !sleeping, !busy {

@@ -106,16 +106,18 @@ final class PreviewTests: XCTestCase {
         preview.idle()
         let idle = try XCTUnwrap(presented.last).frame
         preview.show(on: nil)
-        preview.listening(handsFree: false)
+        defer { preview.hide() }
         let panel = try XCTUnwrap(presented.last)
         let transcript = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? TranscriptView }.first)
         let meter = try XCTUnwrap(panel.contentView?.subviews.first { $0 !== transcript })
         XCTAssertTrue(panel.ignoresMouseEvents)
         XCTAssertFalse(panel.canBecomeKey)
-        XCTAssertGreaterThan(panel.frame.width, idle.width)
+        XCTAssertEqual(panel.frame.size, NSSize(width: 100, height: 38))
         XCTAssertEqual(panel.frame.minY, idle.minY)
         XCTAssertEqual(panel.frame.midX, idle.midX)
-        let held = panel.frame
+        let compact = panel.frame
+        preview.listening(handsFree: false)
+        XCTAssertEqual(panel.frame, compact)
         preview.setHandsFree(true)
         let target = try XCTUnwrap(presented.last)
         let tick = try XCTUnwrap(target.contentView as? NSButton)
@@ -133,30 +135,43 @@ final class PreviewTests: XCTestCase {
         }
         XCTAssertTrue(panel.frame.contains(target.frame))
         XCTAssertEqual(target.level, panel.level)
-        XCTAssertEqual(meter.frame.width, panel.frame.width)
+        XCTAssertEqual(panel.frame, compact)
+        XCTAssertEqual(meter.frame.size, compact.size)
         XCTAssertNil(meter.layer?.mask)
-        XCTAssertGreaterThan(panel.frame.width, idle.width)
-        XCTAssertLessThan(panel.frame.width, held.width)
         let tickFrame = target.frame
         let words = "I can still see what I'm dictating."
         preview.update(text: words, settled: "I can still")
         XCTAssertEqual(transcript.accessibilityValue() as? String, words)
         XCTAssertEqual(target.frame, tickFrame)
-        XCTAssertGreaterThan(panel.frame.height, held.height)
-        XCTAssertEqual(panel.frame.minY, held.minY)
+        XCTAssertGreaterThan(panel.frame.height, compact.height)
+        XCTAssertEqual(panel.frame.minY, compact.minY)
+        let before = panel.convertToScreen(transcript.convert(transcript.bounds, to: nil))
         tick.performClick(nil)
         XCTAssertEqual(finishes, 1)
-        XCTAssertEqual(meter.frame.width, held.width)
-        XCTAssertNil(meter.layer?.mask)
+        XCTAssertTrue(meter.isHidden)
+        XCTAssertFalse(transcript.isHidden)
+        XCTAssertEqual(panel.convertToScreen(transcript.convert(transcript.bounds, to: nil)), before)
+        let final = words + " One more word."
+        preview.update(text: final, settled: final)
+        XCTAssertEqual(transcript.accessibilityValue() as? String, final)
+        preview.finishing()
         preview.setHandsFree(true)
         tick.performClick(nil)
         XCTAssertEqual(finishes, 1)
+        XCTAssertTrue(meter.isHidden)
         preview.idle()
         XCTAssertTrue(transcript.isHidden)
         XCTAssertNil(transcript.accessibilityValue())
         XCTAssertEqual(target.frame, idle)
         tick.performClick(nil)
         XCTAssertEqual(finishes, 1)
+        preview.show(on: nil)
+        preview.listening(handsFree: false)
+        XCTAssertFalse(meter.isHidden)
+        XCTAssertEqual(panel.frame.size, compact.size)
+        preview.finishing()
+        XCTAssertTrue(meter.isHidden)
+        XCTAssertTrue(transcript.isHidden)
     }
 
     @MainActor
@@ -171,9 +186,15 @@ final class PreviewTests: XCTestCase {
         func isBlue(_ color: NSColor) -> Bool {
             color.alphaComponent > 0.3 && color.blueComponent - color.redComponent > 0.15
         }
-        func checkWaveformOnly() throws {
+        func checkWaveformOnly(handsFree: Bool) throws {
+            XCTAssertEqual(meter.frame.size, NSSize(width: 100, height: 38))
             let row = try centerRow(of: meter)
             XCTAssertTrue(row.contains(where: isBlue))
+            if !handsFree {
+                let margin = row.count * 8 / 100
+                XCTAssertFalse(row.prefix(margin).contains(where: isBlue))
+                XCTAssertFalse(row.suffix(margin).contains(where: isBlue))
+            }
             // Ignore the outline, which can turn white in Increase Contrast.
             let inside = row.dropFirst(row.count / 10).dropLast(row.count / 10)
             XCTAssertFalse(inside.contains { $0.alphaComponent > 0.5 && $0.redComponent > 0.85 })
@@ -181,20 +202,18 @@ final class PreviewTests: XCTestCase {
         for handsFree in [false, true] {
             preview.listening(handsFree: handsFree)
             XCTAssertEqual(meter.accessibilityValue() as? String, handsFree ? "Hands-free" : "Listening")
-            try checkWaveformOnly()
+            try checkWaveformOnly(handsFree: handsFree)
             let resting = try pixels(of: meter)
             for _ in 0..<20 { preview.setLevel(0.02) }
             XCTAssertEqual(try pixels(of: meter), resting)
             for _ in 0..<20 { preview.setLevel(0.8) }
-            try checkWaveformOnly()
+            try checkWaveformOnly(handsFree: handsFree)
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 XCTAssertNotEqual(try pixels(of: meter), resting)
             }
             for _ in 0..<20 { preview.setLevel(0) }
             XCTAssertEqual(try pixels(of: meter), resting)
         }
-        preview.finishing()
-        XCTAssertFalse(try centerRow(of: meter).contains(where: isBlue))
     }
 
     @MainActor
