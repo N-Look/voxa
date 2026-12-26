@@ -4,6 +4,97 @@ import XCTest
 
 final class PreviewTests: XCTestCase {
     @MainActor
+    func testIdleControlPassesThroughWhenUnavailableAndNeverTakesFocus() async throws {
+        _ = NSApplication.shared
+        try XCTSkipIf(NSScreen.screens.isEmpty, "No display is attached.")
+        var presented: [NSPanel] = []
+        let preview = PreviewPanel { presented.append($0) }
+        var starts = 0
+        preview.onStartHandsFree = { starts += 1 }
+        preview.idle()
+        let idle = try XCTUnwrap(presented.last)
+        let start = try XCTUnwrap(idle.contentView as? NSButton)
+        XCTAssertFalse(idle.canBecomeKey)
+        XCTAssertFalse(idle.canBecomeMain)
+        XCTAssertTrue(idle.styleMask.contains(.nonactivatingPanel))
+        XCTAssertEqual(idle.level, .floating)
+        XCTAssertTrue(idle.ignoresMouseEvents)
+        XCTAssertFalse(start.isEnabled)
+        XCTAssertEqual(start.accessibilityLabel(), "Flow Local unavailable")
+        preview.isReady = true
+        XCTAssertFalse(idle.ignoresMouseEvents)
+        XCTAssertTrue(start.acceptsFirstMouse(for: nil))
+        XCTAssertTrue(start.refusesFirstResponder)
+        XCTAssertEqual(start.accessibilityLabel(), "Start hands-free dictation")
+        start.performClick(nil)
+        XCTAssertEqual(starts, 1)
+        preview.hide()
+        start.performClick(nil)
+        XCTAssertEqual(starts, 1)
+    }
+
+    @MainActor
+    func testExpandingMeterAndTranscriptLeaveOnlyTheHandsFreeTickClickable() async throws {
+        _ = NSApplication.shared
+        try XCTSkipIf(NSScreen.screens.isEmpty, "No display is attached.")
+        var presented: [NSPanel] = []
+        let preview = PreviewPanel { presented.append($0) }
+        var finishes = 0
+        preview.onFinish = { [weak preview] in
+            finishes += 1
+            preview?.finishing()
+        }
+        preview.isReady = true
+        preview.idle()
+        let idle = try XCTUnwrap(presented.last).frame
+        preview.show(on: nil)
+        preview.listening(handsFree: false)
+        let panel = try XCTUnwrap(presented.last)
+        let transcript = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? TranscriptView }.first)
+        let meter = try XCTUnwrap(panel.contentView?.subviews.first { $0 !== transcript })
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertFalse(panel.canBecomeKey)
+        XCTAssertGreaterThan(panel.frame.width, idle.width)
+        XCTAssertEqual(panel.frame.minY, idle.minY)
+        XCTAssertEqual(panel.frame.midX, idle.midX)
+        let held = panel.frame
+        preview.setHandsFree(true)
+        let target = try XCTUnwrap(presented.last)
+        let tick = try XCTUnwrap(target.contentView as? NSButton)
+        XCTAssertFalse(target.ignoresMouseEvents)
+        XCTAssertFalse(target.canBecomeKey)
+        XCTAssertFalse(target.canBecomeMain)
+        XCTAssertTrue(tick.acceptsFirstMouse(for: nil))
+        XCTAssertTrue(tick.refusesFirstResponder)
+        XCTAssertEqual(tick.accessibilityLabel(), "Finish and paste")
+        XCTAssertTrue(panel.frame.contains(target.frame))
+        XCTAssertEqual(target.level, panel.level)
+        XCTAssertEqual(meter.frame.width, panel.frame.width)
+        XCTAssertNil(meter.layer?.mask)
+        XCTAssertGreaterThan(panel.frame.width, held.width)
+        let tickFrame = target.frame
+        let words = "I can still see what I'm dictating."
+        preview.update(text: words, settled: "I can still")
+        XCTAssertEqual(transcript.accessibilityValue() as? String, words)
+        XCTAssertEqual(target.frame, tickFrame)
+        XCTAssertGreaterThan(panel.frame.height, held.height)
+        XCTAssertEqual(panel.frame.minY, held.minY)
+        tick.performClick(nil)
+        XCTAssertEqual(finishes, 1)
+        XCTAssertEqual(meter.frame.width, held.width)
+        XCTAssertNil(meter.layer?.mask)
+        preview.setHandsFree(true)
+        tick.performClick(nil)
+        XCTAssertEqual(finishes, 1)
+        preview.idle()
+        XCTAssertTrue(transcript.isHidden)
+        XCTAssertNil(transcript.accessibilityValue())
+        XCTAssertEqual(target.frame, idle)
+        tick.performClick(nil)
+        XCTAssertEqual(finishes, 1)
+    }
+
+    @MainActor
     func testPreviewShowsLastThreeLinesAndClearsBetweenHolds() async {
         let preview = TranscriptView()
         let lines = "first\nsecond\nthird\nfourth\nfifth"
