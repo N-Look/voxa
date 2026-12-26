@@ -1,4 +1,67 @@
-# Speech and reliability checks for Flow Local 0.2.0
+# Speech and reliability checks
+
+## Flow Local 0.3.0
+
+The tests on this Mac used local synthetic speech and public recordings. They did not open the microphone, enroll the owner or collect text from another app. A word error is an insertion, deletion or substitution against the reference. Capitalization, punctuation and apostrophes are ignored. Digits and spelled-out numbers are different in the corpus comparisons.
+
+All 96 optimized tests passed with the signed 0.3.0 bundle’s models and IP networking denied to the test host. Both model manifests and the strict signature check passed. The macOS signing requirement matched the 0.2.0 bundle. Core ML emitted the same E5RT shape-inference diagnostic seen in 0.2.0 during some model loads. The predictions completed, with no failed test clips. The timers below exclude microphone startup, physical key events and the receiving editor’s paste delay.
+
+### Fast speech
+
+The local review pass runs on finalized audio and compares two slower replays with the original. The table counts differences before formatting. Each row uses the same audio across the columns.
+
+| Recording | Reference words | Parakeet errors | Parakeet with review |
+| --- | ---: | ---: | ---: |
+| LibriSpeech development speakers, 1.5× | 2,298 | 49 | 48 |
+| LibriSpeech evaluation speakers, 1.5× | 2,745 | 67 | 62 |
+
+Accelerating existing audio tests rate sensitivity and cannot simulate all the ways a speaker changes pronunciation at speed.
+
+### Voice filtering
+
+[LibriSpeech test-clean](https://www.openslr.org/12/) supplied 16 deterministic clips per speaker for 40 speakers. For each speaker the test used the first eight seconds of the first clips for enrollment. It then used a separate clip, a different speaker and a mixture with that second voice at 60% amplitude following RMS normalization. The score uses the target speaker’s reference. These are controlled digital mixtures. A live room, echoes and varying microphone distance can behave differently.
+
+With rechecking enabled, 38 of 40 target-only clips and 38 of 40 mixtures gave a match. None of the 40 other-speaker clips matched. The table counts word errors on the same 972 target words.
+
+| Condition | My Voice off | My Voice on |
+| --- | ---: | ---: |
+| Overlapping speech, review on | 360 | 92 |
+| Quiet, review on | 16 | 56 |
+| Overlapping speech, review off | 369 | 93 |
+| Quiet, review off | 17 | 57 |
+
+Two rejected target clips accounted for 33 missed words in quiet audio. In the short-reply test, 222 of 320 target clips and 0 of 320 other-speaker clips matched. Each contained only the first 0.94 seconds, including any silence. A match means that some speech was accepted, without guaranteeing every word was preserved. Very short holds and quiet rooms can favor turning My Voice off. This filter is an aid for dictation and is unsuitable for authentication.
+
+### Local workflow
+
+- A 99.8-second real-time fixture with 3- and 5-second pauses and review on produced 113 preview updates and matched all 161 reference words. The first preview appeared after 463 ms. Finalization took 84 ms after release. The repeated-phrase test treats “three” and “3” as equivalent.
+- A real-time 48 kHz mixture of two system voices, with verification and review on, matched all 17 target words. The first preview appeared after 935 ms and finalization took 221 ms in the release run. The tests also switched speakers after pauses of 520 ms and about one second. No second-speaker speech passed in that fixture.
+- The AppKit editor test drives press, preview, release, manual correction, a second hold and Undo. It verifies exactly one final history entry per hold, separate from subsequent edits in the editor. Another test teaches a spelling from two separate edits. Timing tests cover immediate corrections and undo before the next press. Regression cases prevent “can” → “can’t”, “Tuesday” → “Thursday” and “thirteen” → “thirty” from becoming automatic substitutions.
+- History checks use disposable storage and keys. They verify the two-field schema, file encryption, backup exclusion, the seven-day boundary on disk and in a running app, paused expiry, deletion, focus changes, lock, a wrong key and explicit recovery. A separate local smoke check created and removed a unique temporary Keychain item with synthetic data.
+- Fn tests exercise the in-process event handlers, including duplicate input and a lost key-up. No test injects a physical key or a global paste into the owner’s apps.
+
+### Repeat the 0.3.0 checks
+
+The default suite needs both optional model bundles for speaker testing. Run `sh Tools/check-offline.sh "build/0.3.0/Flow Local.app"` after building. The optional public benchmarks below require the verified `test-clean.tar.gz` from the download instructions near the end of this page. The accelerated sample generator needs FFmpeg on PATH only for development.
+
+```sh
+APP="build/0.3.0/Flow Local.app"
+python3 Tools/prepare-benchmark.py .build/accuracy/test-clean.tar.gz 16
+python3 Tools/prepare-fast.py
+for review in 0 1
+do
+    FLOW_BENCHMARK=.build/accuracy/fast-eval FLOW_REVIEW_TEST="$review" \
+        sh Tools/check-offline.sh "$APP" --benchmark-only
+done
+FLOW_REALTIME_SECONDS=90 FLOW_BENCHMARK=.build/accuracy/fast-eval FLOW_REVIEW_TEST=1 \
+    FLOW_SPEAKER_BENCHMARK=.build/accuracy/test-clean FLOW_SHORT_RUNS=8 \
+    sh Tools/check-offline.sh "$APP"
+```
+
+Run the speaker test with `FLOW_REVIEW_TEST=0` for the unreviewed numbers. The rate test sorts speaker identifiers lexically, uses alternating speakers for development and evaluation and takes clips 7–12 per speaker. Both sets contain 120 clips.
+
+# Historical baseline for Flow Local 0.2.0
+
 
 These results come from an Apple M4 Mac with 16 GB of RAM and macOS 26.5.1. All audio came from public English recordings or the Mac’s built-in synthetic voices. The tests never opened the microphone. Results can differ for a live voice, a Bluetooth device or a particular chat editor.
 
