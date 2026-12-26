@@ -13,8 +13,7 @@ struct DictationFormatter {
 
     func canObserve(_ text: String) -> Bool { settings.canObserve(text) }
 
-    /// Snapshot the style at key down, without recompiling the vocabulary or
-    /// reading any document content. It never changes during this hold.
+    /// Apply the finishing app's style to the settings snapshot from key down.
     func forApplication(_ bundleID: String?) -> Self {
         guard let bundleID, let rule = settings.appStyles?.first(where: { $0.id == bundleID }) else {
             return self

@@ -49,12 +49,11 @@ final class Destination {
         }
     }
 
-    static func capture() -> Capture {
+    static func capture(front: NSRunningApplication? = NSWorkspace.shared.frontmostApplication) -> Capture {
         guard !secureInput else { return Capture("Secure input is active.", blocksHistory: true) }
         guard isTrusted else { return Capture("Enable Accessibility for Flow Local to paste.") }
-        guard let front = NSWorkspace.shared.frontmostApplication,
-              front.processIdentifier > 0, front.processIdentifier != getpid()
-        else { return Capture("Click a text field before dictating.") }
+        guard let front, front.processIdentifier > 0, front.processIdentifier != getpid()
+        else { return Capture("Click a text field before finishing.") }
 
         let pid = front.processIdentifier
         let isCodex = front.bundleIdentifier == "com.openai.codex"
@@ -95,8 +94,8 @@ final class Destination {
         let point = selection.flatMap { field.point(for: $0) }
         let route = route(isCodex: isCodex, canReplace: field.canSet(kAXSelectedTextAttribute),
                           hasExactPoint: point != nil)
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
-            return Capture("The active app changed.")
+        guard !secureInput, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            return Capture("Focus changed while finishing.", blocksHistory: true)
         }
         return Capture(Destination(pid: pid, window: window, field: field, route: route,
                                    selection: selection, point: point))

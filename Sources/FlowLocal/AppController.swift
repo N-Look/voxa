@@ -363,31 +363,38 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         }
         runningSample = speech is PasteSample
         if handsFree { bindEscape(modifiers: HoldShortcut.handsFreeModifiers) }
-        let front = NSWorkspace.shared.frontmostApplication
-        let originalPID = front?.processIdentifier
-        let writing = runningSample ? nil : formatter.forApplication(front?.bundleIdentifier)
+        let writing = runningSample ? nil : formatter
         let adapt = !runningSample && settings.cleanup != .verbatim
-        var save = runningSample || Destination.secureInput ? nil : history.recorder()
+        let save = runningSample || Destination.secureInput ? nil : history.recorder()
         let final: DictationHistory.Recorder = { text, timestamp in
             if !Destination.secureInput { save?(text, timestamp) }
         }
-        // Start buffering before cross-process queries. A slow editor must not
-        // eat the first words, and an app switch must not retarget the hold.
-        coordinator.press(speech: speech, formatter: writing, saveFinal: final) { [weak self] in
-            guard let originalPID, NSWorkspace.shared.frontmostApplication?.processIdentifier == originalPID
-            else { save = nil; return (nil, "The active app changed.") }
-            if originalPID == getpid(), let editor = self?.practice,
-               let target = PracticeInsertion(editor, adaptToSentence: adapt) {
-                self?.panel.move(to: editor.window?.screen)
-                return (.practice(target), nil)
+        coordinator.press(speech: speech, formatter: writing, saveFinal: final, captureAtRelease: { [weak self] in
+            guard let self, !self.sleeping else {
+                return .init(target: nil, problem: "Dictation interrupted.", blocksHistory: true)
             }
-            let destination = Destination.capture()
-            if destination.blocksHistory { save = nil }
-            destination.target?.adaptToSentence = adapt
-            destination.target?.anotherHold = { [weak self] in self?.coordinator.isHolding == true }
-            self?.panel.move(to: destination.target?.screen)
-            return (destination.target.map(EditorTarget.external), destination.problem)
+            return self.releaseDestination(adapt: adapt)
+        })
+    }
+
+    private func releaseDestination(adapt: Bool) -> HoldCoordinator<EditorTarget>.ReleaseDestination {
+        guard !Destination.secureInput else {
+            return .init(target: nil, problem: "Secure input is active.", blocksHistory: true)
         }
+        guard let front = NSWorkspace.shared.frontmostApplication else {
+            return .init(target: nil, problem: "No app was focused when you finished.", blocksHistory: true)
+        }
+        if front.processIdentifier == getpid(), let editor = practice,
+           let target = PracticeInsertion(editor, adaptToSentence: adapt) {
+            panel.move(to: editor.window?.screen)
+            return .init(target: .practice(target), applicationID: front.bundleIdentifier)
+        }
+        let result = Destination.capture(front: front)
+        result.target?.adaptToSentence = adapt
+        result.target?.anotherHold = { [weak self] in self?.coordinator.isHolding == true }
+        panel.move(to: result.target?.screen)
+        return .init(target: result.target.map(EditorTarget.external), problem: result.problem,
+                     applicationID: front.bundleIdentifier, blocksHistory: result.blocksHistory)
     }
 
     private func remember(original: String, inserted: String) {
@@ -698,7 +705,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
 
 /// Exercise the same press, release and target checks without opening the mic.
 @MainActor
-private final class PasteSample: SpeechSession {
+final class PasteSample: SpeechSession {
     let settledText = "Flow Local test"
     func start(onText: @escaping (String) -> Void, onLevel: @escaping (Float) -> Void,
                onFailure: @escaping (String) -> Void) async throws {

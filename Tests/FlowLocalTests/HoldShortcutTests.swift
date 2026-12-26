@@ -5,6 +5,23 @@ import CoreGraphics
 
 final class HoldShortcutTests: XCTestCase {
     @MainActor
+    func testQueuedFnSignalsLeaveTheTapInOrderAndResetDropsStaleInput() async {
+        let fn = FunctionKey()
+        var edges: [Bool] = []
+        fn.onChange = { edges.append($0) }
+        fn.enqueue(true)
+        fn.reset()
+        for value in [true, true, false, false, true, false] { fn.enqueue(value) }
+        XCTAssertEqual(edges, [])
+        await withCheckedContinuation { resume in DispatchQueue.main.async { resume.resume() } }
+        XCTAssertEqual(edges, [true, false, true, false])
+        fn.enqueue(true)
+        fn.close()
+        await withCheckedContinuation { resume in DispatchQueue.main.async { resume.resume() } }
+        XCTAssertEqual(edges.count, 4)
+    }
+
+    @MainActor
     func testOnlyDedicatedFnFlagsTriggerTheShortcut() async {
         XCTAssertEqual(Shortcut(rawValue: "fn"), .fn)
         XCTAssertEqual(Shortcut.fn.key, kVK_Function)

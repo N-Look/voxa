@@ -37,7 +37,7 @@ final class LocalSpeech {
     enum MicrophoneEvent { case opened, stopped, cancelled }
     var onMicrophone: ((MicrophoneEvent) -> Void)?
     private static let english = Locale(identifier: "en_CA")
-    private enum Phase { case idle, listening, finishing, closed }
+    private enum Phase { case idle, listening, released, finishing, closed }
 
     private let engine: SpeechEngine
     private let microphoneUID: String
@@ -256,12 +256,18 @@ final class LocalSpeech {
         }
     }
 
-    func stop() async throws -> String {
-        guard phase == .listening else { throw CancellationError() }
-        phase = .finishing
+    func endCapture() {
+        guard phase == .listening else { return }
+        phase = .released
         capture.stop()
         onMicrophone?(.stopped)
         onMicrophone = nil
+    }
+
+    func stop() async throws -> String {
+        endCapture()
+        guard phase == .released else { throw CancellationError() }
+        phase = .finishing
         // A key tap can end before the first audio callback. The analyzer
         // cannot finalize a stream with no sample times, so close it now.
         guard feed.hasAudio else {
@@ -302,7 +308,7 @@ final class LocalSpeech {
         let reason: Error
         if let voice = error as? VoiceError { reason = voice }
         else { reason = error as? SpeechFailure ?? .interrupted }
-        let notify = phase == .listening ? onFailure : nil
+        let notify = phase == .listening || phase == .released ? onFailure : nil
         close(with: .failure(reason))
         notify?(reason.localizedDescription)
     }

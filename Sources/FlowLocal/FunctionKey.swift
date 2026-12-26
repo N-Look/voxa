@@ -12,6 +12,7 @@ final class FunctionKey {
     private var keyboard: IOHIDManager?
     private var device: IOHIDDevice?
     private var down = false
+    private var generation: UInt = 0
     var onChange: (Bool) -> Void = { _ in }
     var onLoss: () -> Void = {}
 
@@ -32,7 +33,7 @@ final class FunctionKey {
                                 if let tap = listener.tap { CGEvent.tapEnable(tap: tap, enable: true) }
                             } else if let down = FunctionKey.fnState(type: type, code: event.getIntegerValueField(.keyboardEventKeycode),
                                                           flags: event.flags) {
-                                listener.receive(down)
+                                listener.enqueue(down)
                             }
                         }
                     }
@@ -66,7 +67,7 @@ final class FunctionKey {
                 let key = Unmanaged<FunctionKey>.fromOpaque(context).takeUnretainedValue()
                 let down = IOHIDValueGetIntegerValue(value) != 0
                 key.device = down ? IOHIDElementGetDevice(element) : nil
-                key.receive(down)
+                key.enqueue(down)
             }
         }, context)
         IOHIDManagerRegisterDeviceRemovalCallback(manager, { context, _, _, device in
@@ -84,6 +85,16 @@ final class FunctionKey {
         keyboard = manager
     }
 
+    /// Leave the input callback before handling a release. Querying another
+    /// app's selection inside a CG event tap could make macOS disable the tap.
+    /// Both event sources use one FIFO, invalidated on lock, loss or rebind.
+    func enqueue(_ pressed: Bool) {
+        DispatchQueue.main.async { [weak self, generation] in
+            guard let self, self.generation == generation else { return }
+            self.receive(pressed)
+        }
+    }
+
     /// Combine duplicate flags/HID transitions. Forward even brief taps so
     /// DictationGesture can distinguish a double-tap from a hold.
     func receive(_ pressed: Bool) {
@@ -94,6 +105,7 @@ final class FunctionKey {
     }
 
     func reset() {
+        generation &+= 1
         down = false
         device = nil
     }

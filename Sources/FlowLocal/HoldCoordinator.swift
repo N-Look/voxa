@@ -5,8 +5,15 @@ protocol SpeechSession: AnyObject {
     var settledText: String { get }
     func start(onText: @escaping (String) -> Void, onLevel: @escaping (Float) -> Void,
                onFailure: @escaping (String) -> Void) async throws
+    /// Close the input synchronously before querying a potentially slow editor.
+    func endCapture()
     func stop() async throws -> String
     func cancel()
+}
+
+extension SpeechSession {
+    // Fixture and paste-test sessions have no microphone.
+    func endCapture() {}
 }
 
 enum InsertionResult {
@@ -42,6 +49,13 @@ struct UninsertedText: Identifiable {
 /// so only the first outstanding hold is allowed to write to another app.
 @MainActor
 final class HoldCoordinator<Target: InsertionTarget> {
+    struct ReleaseDestination {
+        let target: Target?
+        var problem: String?
+        var applicationID: String?
+        var blocksHistory = false
+    }
+
     private final class Take {
         enum Phase { case starting, recording, finishing, complete }
         var phase = Phase.starting
@@ -50,7 +64,8 @@ final class HoldCoordinator<Target: InsertionTarget> {
         var original: String?
         var released: Date?
         var saveFinal: ((String, Date) -> Void)?
-        let formatter: DictationFormatter?
+        var formatter: DictationFormatter?
+        var captureAtRelease: (() -> ReleaseDestination)?
         let speech: any SpeechSession
         var target: Target?
         var unavailableReason: String?
@@ -77,10 +92,11 @@ final class HoldCoordinator<Target: InsertionTarget> {
     func press(speech: any SpeechSession, target: Target? = nil, unavailableReason: String? = nil,
                formatter: DictationFormatter? = nil,
                saveFinal: ((String, Date) -> Void)? = nil,
-               capture: (() -> (Target?, String?))? = nil) {
+               captureAtRelease: (() -> ReleaseDestination)? = nil) {
         guard active == nil else { return }
         let take = Take(speech, target, unavailableReason, formatter)
         take.saveFinal = saveFinal
+        take.captureAtRelease = captureAtRelease
         queue.append(take)
         active = take
         onEvent(.preparing)
@@ -105,8 +121,6 @@ final class HoldCoordinator<Target: InsertionTarget> {
                 )
                 guard take.phase == .starting else { return }
                 take.phase = .recording
-                if let capture { (take.target, take.unavailableReason) = capture() }
-                guard take.phase == .recording else { return }
                 self.onEvent(.listening)
             } catch {
                 self.fail(take, reason: error.localizedDescription)
@@ -126,6 +140,18 @@ final class HoldCoordinator<Target: InsertionTarget> {
         }
         take.phase = .finishing
         take.released = Date()
+        take.speech.endCapture()
+        // Choose the destination exactly once, at the user's finish gesture.
+        // A later final result or an earlier queued paste must not retarget it.
+        if let capture = take.captureAtRelease {
+            take.captureAtRelease = nil
+            let destination = capture()
+            guard take.phase == .finishing else { return }
+            take.target = destination.target
+            take.unavailableReason = destination.problem
+            take.formatter = take.formatter?.forApplication(destination.applicationID)
+            if destination.blocksHistory { take.saveFinal = nil }
+        }
         onEvent(.finishing)
         Task { [weak self, weak take] in
             guard let self, let take, take.phase == .finishing else { return }

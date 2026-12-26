@@ -91,10 +91,11 @@ final class PracticeTests: XCTestCase {
                 if event == .idle { preview.clear() }
             }
             holds.onProcessed = { _, _ in finished += 1 }
-            let target = try XCTUnwrap(PracticeInsertion(editor))
             key.onPress = {
-                holds.press(speech: recording, target: .practice(target),
-                            formatter: DictationFormatter(DictationSettings()), saveFinal: history.recorder())
+                holds.press(speech: recording, formatter: DictationFormatter(DictationSettings()),
+                            saveFinal: history.recorder(), captureAtRelease: {
+                    .init(target: PracticeInsertion(editor).map(EditorTarget.practice))
+                })
             }
             defer {
                 holds.onEvent = { _ in }
@@ -131,6 +132,55 @@ final class PracticeTests: XCTestCase {
         XCTAssertEqual(history.entries.map { RecognitionBenchmark.words($0.text).map { $0 == "3" ? "three" : $0 } },
                        [RecognitionBenchmark.words("Thursday at three."),
                         RecognitionBenchmark.words("Please move the review to Tuesday.")])
+    }
+
+    @MainActor
+    func testSwitchWindowsBeforeReleaseAndMoveCaretWhileFinishing() async throws {
+        _ = NSApplication.shared
+        let windows = (0..<2).map { _ in
+            TestEditorWindow(contentRect: NSRect(x: 0, y: 0, width: 450, height: 200),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        }
+        let editors = windows.map { window in
+            let view = PracticeTextView(frame: window.contentView!.bounds)
+            window.contentView = view
+            XCTAssertTrue(window.makeFirstResponder(view))
+            view.string = "Meet Tuesday at noon"
+            view.setSelectedRange(NSRange(location: 0, length: 0))
+            return view
+        }
+        let holds = HoldCoordinator<EditorTarget>()
+        var listening = false
+        holds.onEvent = { listening = $0 == .listening }
+        func focus(_ index: Int) {
+            for i in windows.indices { windows[i].focused = i == index }
+        }
+        func wait(until done: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while !done() {
+                guard .now < deadline else { throw SpeechFailure.timeout }
+                await Task.yield()
+            }
+        }
+        let sample = PasteSample().settledText
+        for i in 0...2 {
+            focus(0)
+            holds.press(speech: PasteSample(), captureAtRelease: {
+                let target = editors.compactMap { PracticeInsertion($0) }.first
+                return .init(target: target.map(EditorTarget.practice))
+            })
+            try await wait { listening }
+            focus(1)
+            if i > 0 { focus(0) }
+            let editor = editors[i == 0 ? 1 : 0]
+            editor.setSelectedRange(NSRange(location: 5, length: 7))
+            holds.release()
+            if i == 2 { editor.setSelectedRange(NSRange(location: 0, length: 0)) }
+            try await wait { !holds.busy }
+            XCTAssertEqual(editor.string, "Meet \(sample) at noon")
+            if i == 0 { XCTAssertEqual(editors[0].string, "Meet Tuesday at noon") }
+            XCTAssertEqual(holds.uninserted.map(\.text), i == 2 ? [sample] : [])
+        }
     }
 
     @MainActor

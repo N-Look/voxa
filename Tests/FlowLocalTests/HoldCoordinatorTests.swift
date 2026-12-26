@@ -21,11 +21,13 @@ final class HoldCoordinatorTests: XCTestCase {
         preview.onFinish = { gesture.finish() }
         gesture.onFinish = { rig.holds.release() }
         var takes: [ControlledSpeech] = []
+        let original = FakeField()
+        var focused = original
         gesture.onStart = { handsFree in
             XCTAssertTrue(handsFree)
             let speech = ControlledSpeech()
             takes.append(speech)
-            rig.holds.press(speech: speech, target: FakeTarget(rig.field))
+            rig.holds.press(speech: speech, captureAtRelease: { .init(target: FakeTarget(focused)) })
             return rig.holds.isHolding
         }
         rig.holds.onEvent = { [weak rig, weak gesture, weak preview] event in
@@ -43,6 +45,7 @@ final class HoldCoordinatorTests: XCTestCase {
             for down in [true, true, false, false] { fn.receive(down) }
         }
         for i in 0..<2 {
+            focused = original
             tap()
             XCTAssertEqual(takes.count, i)
             tick = nil
@@ -55,6 +58,7 @@ final class HoldCoordinatorTests: XCTestCase {
             let checkmark = try XCTUnwrap(tick)
             XCTAssertEqual(checkmark.accessibilityLabel(), "Finish and paste")
             XCTAssertEqual(rig.field.attempts.count, i)
+            focused = rig.field
             if i == 0 { checkmark.performClick(nil) } else { tap() }
             checkmark.performClick(nil)
             try await waitFor { take.waitingToFinish }
@@ -64,6 +68,7 @@ final class HoldCoordinatorTests: XCTestCase {
             XCTAssertEqual(rig.events.last, .idle)
         }
         XCTAssertEqual(rig.field.attempts, ["Take 0", "Take 1"])
+        XCTAssertTrue(original.attempts.isEmpty)
         XCTAssertTrue(rig.holds.uninserted.isEmpty)
     }
 
@@ -169,28 +174,120 @@ final class HoldCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testCaptureRunsAfterAudioStartsAndCancelledStartupNeverReadsAnEditor() async throws {
+    func testCaptureRunsOnceAfterMicClosesAndCancelledStartupNeverReadsAnEditor() async throws {
         let rig = HoldFixture()
         let speech = ControlledSpeech()
         let cancelled = ControlledSpeech()
-        rig.holds.press(speech: cancelled, capture: {
+        rig.holds.press(speech: cancelled, captureAtRelease: {
             XCTFail("Cancelled startup read an editor")
-            return (nil, nil)
+            return .init(target: nil)
         })
         rig.holds.release()
         var queries = 0
-        rig.holds.press(speech: speech, capture: {
+        rig.holds.press(speech: speech, captureAtRelease: {
             queries += 1
             XCTAssertEqual(speech.startCount, 1)
-            speech.emit("opening words")
-            return (FakeTarget(rig.field), nil)
+            XCTAssertEqual(speech.endCaptureCount, 1)
+            XCTAssertEqual(speech.stopCount, 0)
+            return .init(target: FakeTarget(rig.field))
         })
         try await waitFor { rig.events.last == .listening }
+        speech.emit("opening words")
+        XCTAssertEqual(queries, 0)
+        rig.holds.release()
+        rig.holds.release()
         XCTAssertEqual(queries, 1)
-        try await rig.release(speech)
+        try await waitFor { speech.waitingToFinish }
         try await speech.finish("opening words plus more")
         try await waitFor { !rig.holds.busy }
         XCTAssertEqual(rig.field.text, "opening words plus more")
+    }
+
+    @MainActor
+    func testFinishUsesLastEditorAndItsStyleEvenWhenStartingWithoutAField() async throws {
+        let rig = HoldFixture()
+        let second = FakeField()
+        var current: FakeField?
+        var rules = DictationSettings()
+        rules.appStyles = [.init(id: "second", name: "Second", style: .lowercase)]
+        var written: [String] = []
+        for i in 0..<2 {
+            let speech = ControlledSpeech()
+            rig.holds.press(speech: speech, formatter: DictationFormatter(rules),
+                            saveFinal: { text, _ in written.append(text) }, captureAtRelease: {
+                .init(target: current.map(FakeTarget.init), applicationID: current === second ? "second" : "first")
+            })
+            try await waitFor { rig.events.last == .listening }
+            current = rig.field
+            speech.emit("partial")
+            current = second
+            if i == 1 {
+                current = rig.field
+                rig.field.text = "Back at the new caret. "
+            }
+            try await rig.release(speech)
+            try await speech.finish("New Words.")
+            try await waitFor { !rig.holds.busy }
+        }
+        XCTAssertEqual(second.text, "new words")
+        XCTAssertEqual(rig.field.text, "Back at the new caret. New Words.")
+        XCTAssertEqual(written, ["new words", "New Words."])
+        XCTAssertTrue(rig.holds.uninserted.isEmpty)
+    }
+
+    @MainActor
+    func testQueuedResultsNeverRecaptureAndBlockedFinishNeverUsesStartingField() async throws {
+        let rig = HoldFixture()
+        let other = FakeField()
+        var current: FakeField? = rig.field
+        var saved: [String] = []
+        func begin() async throws -> ControlledSpeech {
+            let speech = ControlledSpeech()
+            rig.holds.press(speech: speech, formatter: DictationFormatter(DictationSettings()),
+                            saveFinal: { text, _ in saved.append(text) }, captureAtRelease: {
+                .init(target: current.map(FakeTarget.init), problem: current == nil ? "Secure input." : nil,
+                      blocksHistory: current == nil)
+            })
+            try await waitFor { rig.events.last == .listening }
+            return speech
+        }
+        let one = try await begin()
+        current = other
+        try await rig.release(one)
+        let two = try await begin()
+        current = rig.field
+        try await rig.release(two)
+        try await two.finish("Second")
+        try await one.finish("First")
+        try await waitFor { !rig.holds.busy }
+        XCTAssertEqual(other.attempts, ["First"])
+        XCTAssertEqual(rig.field.attempts, ["Second"])
+        let secure = try await begin()
+        current = nil
+        try await rig.release(secure)
+        current = rig.field
+        try await secure.finish("No insertion")
+        try await waitFor { !rig.holds.busy }
+        XCTAssertEqual(rig.field.attempts, ["Second"])
+        XCTAssertEqual(rig.holds.uninserted.map(\.text), ["No insertion"])
+        XCTAssertEqual(saved, ["First", "Second"])
+    }
+
+    @MainActor
+    func testCancellationOrInterruptWhileMovingNeverRequestsDestination() async throws {
+        let rig = HoldFixture()
+        for cancel in [rig.holds.cancelCurrent, rig.holds.interrupt] {
+            let speech = ControlledSpeech()
+            rig.holds.press(speech: speech, captureAtRelease: {
+                XCTFail("A cancelled take queried the editor")
+                return .init(target: nil)
+            })
+            try await waitFor { rig.events.last == .listening }
+            cancel()
+            rig.holds.release()
+            XCTAssertEqual(speech.cancelCount, 1)
+            XCTAssertFalse(rig.holds.busy)
+        }
     }
 
     @MainActor
@@ -309,8 +406,8 @@ final class HoldCoordinatorTests: XCTestCase {
         XCTAssertEqual(rig.field.text, "Meet on Thursday at three")
 
         let moved = try await rig.begin()
-        rig.field.text += "!"
         try await rig.release(moved)
+        rig.field.text += "!"
         try await moved.finish("another phrase")
         try await waitFor { !rig.holds.busy }
         XCTAssertEqual(rig.field.text, "Meet on Thursday at three!")
@@ -527,6 +624,7 @@ private final class ControlledSpeech: SpeechSession {
     var settledText = ""
     var delayStart = false
     private(set) var startCount = 0
+    private(set) var endCaptureCount = 0
     private(set) var stopCount = 0
     private(set) var cancelCount = 0
     private var startup: CheckedContinuation<Void, Never>?
@@ -553,6 +651,8 @@ private final class ControlledSpeech: SpeechSession {
         settledText = settled
         send(text)
     }
+
+    func endCapture() { endCaptureCount += 1 }
 
     func stop() async throws -> String {
         stopCount += 1
