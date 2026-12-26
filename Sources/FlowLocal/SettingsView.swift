@@ -294,7 +294,7 @@ private struct ShortcutBanner: View {
                             .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.27)))
                     }
                 }
-                Text("Click where you want the text before you finish.\nRelease, tap again or click ✓ to paste. Esc cancels.").font(.system(size: 12))
+                Text("Click where you want the text before you finish.\nRelease, tap again or click ✓ to paste. Esc or × cancels.").font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.78))
             }
             .foregroundStyle(.white)

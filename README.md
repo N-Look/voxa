@@ -17,10 +17,10 @@ Voxa chooses the field once when you finish. Leave the selection there until the
 
 - **Hold** your shortcut until you hear the start sound or see the bars turn blue, then speak. Release to finish and paste. A quick single tap previews the grey bars without opening the microphone.
 - **Double-tap** your shortcut or **click the blank pill** above the Dock to start hands-free. Speak after the start sound. The microphone stays on through pauses. Tap the shortcut again or click **✓** to finish and paste once. **Extra hands-free shortcut** also lets you toggle this mode with Control + Option + Shift + Space.
-- **Escape** cancels the active take when available. The waveform menu also offers **Cancel Dictation**. **Finish and Paste** ends normally. **Stop Listening** stops automatic insertion and keeps any available words for manual copy.
+- In hands-free mode, **×** on the left cancels the current dictation without pasting or adding it to History. **Escape** also cancels when available. The waveform menu offers **Cancel Dictation**, **Finish and Paste** and **Stop Listening**. **Stop Listening** keeps any available words for manual copy.
 - **Dictation → Sound effects** controls the start, finish and cancel sounds. The finish sound marks the end of microphone capture. Pasting can take another moment. **Idle indicator** hides or shows the blank pill between dictations. Both switches start on.
 
-The blank pill sits two points above the bottom edge and grows slightly on hover. Holding the shortcut and starting hands-free both open the same compact waveform. Blue bars rise with your voice and settle into a low row during pauses. Hands-free mode adds a small checkmark. When you finish, the waveform disappears and the last words stay in place until Voxa pastes.
+The blank pill sits two points above the bottom edge and grows slightly on hover. Holding the shortcut and starting hands-free both open the same compact waveform. Blue bars rise with your voice and settle into a low row during pauses. In hands-free mode, the waveform sits between **×** and **✓**. When you finish, the controls disappear and the last words stay in place until Voxa pastes.
 
 VoiceOver reports the recording state. The controls rise with the Dock and return when it hides. The translucent black background becomes opaque when Reduce Transparency or Increase Contrast is enabled.
 

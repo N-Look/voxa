@@ -73,6 +73,56 @@ final class HoldCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testHandsFreeCancelDuringEarlierPasteDiscardsJustTheLiveTake() async throws {
+        _ = NSApplication.shared
+        try XCTSkipIf(NSScreen.screens.isEmpty, "No display is attached.")
+        let rig = HoldFixture()
+        let gate = PasteGate()
+        rig.field.beforeWrite = gate
+        defer { gate.resume() }
+        let first = try await rig.begin()
+        try await rig.release(first)
+        try await first.finish("Keep this")
+        try await waitFor { gate.entered }
+
+        var cancel: NSButton?
+        let preview = PreviewPanel { panel in
+            if let button = panel.contentView as? NSButton, button.accessibilityLabel() == "Cancel dictation" {
+                cancel = button
+            }
+        }
+        let gesture = DictationGesture()
+        let current = ControlledSpeech()
+        gesture.onStart = { _ in
+            rig.holds.press(speech: current, formatter: DictationFormatter(DictationSettings()),
+                            saveFinal: { _, _ in XCTFail("Saved a cancelled take") }, captureAtRelease: {
+                XCTFail("Cancelled take looked up a destination")
+                return .init(target: nil)
+            })
+            return true
+        }
+        gesture.onCancel = { preview.hide(); rig.holds.cancelCurrent() }
+        gesture.onFinish = { XCTFail("Cancel requested a paste") }
+        preview.onCancel = { [weak gesture] in gesture?.cancel() }
+        gesture.toggle()
+        try await waitFor { rig.events.last == .listening }
+        preview.show(on: nil)
+        preview.listening(handsFree: gesture.isHandsFree)
+        current.emit("Discard this")
+        let button = try XCTUnwrap(cancel)
+        button.performClick(nil)
+        button.performClick(nil)
+        current.emit("Late words")
+        XCTAssertFalse(gesture.isRecording || rig.holds.isHolding)
+        XCTAssertEqual(current.cancelCount, 1)
+        XCTAssertEqual(current.stopCount, 0)
+        gate.resume()
+        try await waitFor { !rig.holds.busy }
+        XCTAssertEqual(rig.field.attempts, ["Keep this"])
+        XCTAssertTrue(rig.holds.uninserted.isEmpty)
+    }
+
+    @MainActor
     func testHistoryReceivesOnlyCompletedTextOncePerHoldIncludingCopyOnly() async throws {
         let rig = HoldFixture()
         let history = try testHistory()

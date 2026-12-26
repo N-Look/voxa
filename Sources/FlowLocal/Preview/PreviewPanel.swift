@@ -1,14 +1,16 @@
 import AppKit
 
-/// The large transcript window is always click-through. Only the resting
-/// capsule or a hands-free checkmark gets its own tiny mouse target.
+/// The transcript and waveform are click-through. Only the resting capsule
+/// and the two hands-free buttons have mouse targets.
 @MainActor
 final class PreviewPanel {
     private enum Mode { case hidden, idle, active, finishing, notice }
     private var mode = Mode.hidden
     private let panel = PassivePanel()
     private let actionPanel = PassivePanel()
+    private let cancelPanel = PassivePanel()
     private let start = PillButton(.start)
+    private let cancel = PillButton(.cancel)
     private let finish = PillButton(.finish)
     private let transcript = TranscriptView()
     private let meter = MicrophoneView()
@@ -20,6 +22,7 @@ final class PreviewPanel {
     private let present: @MainActor (NSPanel) -> Void
 
     var onStartHandsFree: () -> Void = {}
+    var onCancel: () -> Void = {}
     var onFinish: () -> Void = {}
     var isReady: Bool {
         get { start.isEnabled }
@@ -43,8 +46,12 @@ final class PreviewPanel {
             guard let self, self.mode == .idle, self.isReady else { return }
             self.onStartHandsFree()
         }
+        cancel.onPress = { [weak self] in
+            guard let self, self.mode == .active, self.meter.showsActions else { return }
+            self.onCancel()
+        }
         finish.onPress = { [weak self] in
-            guard let self, self.mode == .active, self.meter.showsFinish else { return }
+            guard let self, self.mode == .active, self.meter.showsActions else { return }
             self.onFinish()
         }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
@@ -53,8 +60,9 @@ final class PreviewPanel {
 
     func idle() {
         panel.orderOut(nil)
+        cancelPanel.orderOut(nil)
         transcript.clear()
-        meter.showsFinish = false
+        meter.showsActions = false
         mode = .idle
         screen = pointerScreen
         place()
@@ -62,12 +70,12 @@ final class PreviewPanel {
 
     func show(on screen: NSScreen?) {
         let initialSize = mode == .idle ? start.faceSize : nil
-        actionPanel.orderOut(nil)
+        hideActions()
         mode = .active
         self.screen = screen ?? pointerScreen
         transcript.clear()
         meter.isHidden = false
-        meter.showsFinish = false
+        meter.showsActions = false
         meter.state = .preparing
         place()
         if let initialSize { meter.expand(from: initialSize) }
@@ -85,8 +93,8 @@ final class PreviewPanel {
         if meter.state == .listening || meter.state == .handsFree {
             meter.state = enabled ? .handsFree : .listening
         }
-        guard meter.showsFinish != enabled else { return }
-        meter.showsFinish = enabled
+        guard meter.showsActions != enabled else { return }
+        meter.showsActions = enabled
         place()
     }
 
@@ -106,7 +114,7 @@ final class PreviewPanel {
         guard mode == .active else { return }
         mode = .finishing
         meter.isHidden = true
-        meter.showsFinish = false
+        meter.showsActions = false
         place()
     }
 
@@ -118,7 +126,7 @@ final class PreviewPanel {
     func update(text: String, settled: String) {
         guard mode == .active || mode == .finishing else { return }
         if mode == .active, meter.state == .matching, !text.isEmpty {
-            meter.state = meter.showsFinish ? .handsFree : .listening
+            meter.state = meter.showsActions ? .handsFree : .listening
         }
         transcript.update(text: text, settled: settled, width: width)
         place()
@@ -128,7 +136,7 @@ final class PreviewPanel {
         if mode != .active && mode != .finishing { screen = pointerScreen }
         mode = .notice
         meter.isHidden = true
-        meter.showsFinish = false
+        meter.showsActions = false
         transcript.render(message, provisional: 0, width: width, notice: true)
         place()
         present(panel)
@@ -136,7 +144,7 @@ final class PreviewPanel {
 
     func hide() {
         mode = .hidden
-        actionPanel.orderOut(nil)
+        hideActions()
         panel.orderOut(nil)
         transcript.clear()
         screen = nil
@@ -182,24 +190,33 @@ final class PreviewPanel {
         meter.setFrameOrigin(NSPoint(x: (width - pill.width) / 2, y: 0))
         transcript.setFrameOrigin(NSPoint(x: (width - bubble.width) / 2, y: pill.height + gap))
         panel.invalidateShadow()
-        if meter.showsFinish {
-            placeButton(finish, x: visible.midX + pill.width / 2 - pill.height / 2, y: base + pill.height / 2)
-        } else if actionPanel.isVisible {
-            actionPanel.orderOut(nil)
+        if meter.showsActions {
+            let offset = (pill.width - pill.height) / 2
+            let y = base + pill.height / 2
+            placeButton(cancel, x: visible.midX - offset, y: y)
+            placeButton(finish, x: visible.midX + offset, y: y)
+        } else {
+            hideActions()
         }
     }
 
+    private func hideActions() {
+        if actionPanel.isVisible { actionPanel.orderOut(nil) }
+        if cancelPanel.isVisible { cancelPanel.orderOut(nil) }
+    }
+
     private func placeButton(_ button: PillButton, x: CGFloat, y: CGFloat) {
+        let target = button === cancel ? cancelPanel : actionPanel
         let size = button.size
         let frame = NSRect(x: (x - size.width / 2).rounded(), y: (y - size.height / 2).rounded(),
                            width: size.width, height: size.height)
-        if actionPanel.contentView !== button {
-            actionPanel.contentView = button
-            actionPanel.hasShadow = button === start
+        if target.contentView !== button {
+            target.contentView = button
+            target.hasShadow = button === start
         }
-        actionPanel.ignoresMouseEvents = !button.isEnabled
-        if actionPanel.frame != frame { actionPanel.setFrame(frame, display: false) }
-        if !actionPanel.isVisible { present(actionPanel) }
+        target.ignoresMouseEvents = !button.isEnabled
+        if target.frame != frame { target.setFrame(frame, display: false) }
+        if !target.isVisible { present(target) }
     }
 }
 
@@ -226,7 +243,7 @@ private final class PassivePanel: NSPanel {
 }
 
 private final class PillButton: NSButton {
-    enum Purpose { case start, finish }
+    enum Purpose { case start, cancel, finish }
     private let purpose: Purpose
     private var hovered = false {
         didSet { if oldValue != hovered { needsDisplay = true } }
@@ -240,7 +257,7 @@ private final class PillButton: NSButton {
         switch purpose {
         case .start:
             return hover ? NSSize(width: 50, height: 12) : NSSize(width: 46, height: 10)
-        case .finish:
+        case .cancel, .finish:
             let diameter: CGFloat = hover ? 24 : 22
             return NSSize(width: diameter, height: diameter)
         }
@@ -255,14 +272,15 @@ private final class PillButton: NSButton {
         refusesFirstResponder = true
         target = self
         action = #selector(pressed)
-        // Neither control activates its window, even when the pointer enters.
+        // No control activates its window, even when the pointer enters.
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeAlways, .mouseEnteredAndExited],
                                        owner: self, userInfo: nil))
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
-        if purpose == .finish {
-            toolTip = "Finish and paste"
-            setAccessibilityLabel("Finish and paste")
+        if purpose != .start {
+            let label = purpose == .cancel ? "Cancel dictation" : "Finish and paste"
+            toolTip = label
+            setAccessibilityLabel(label)
         }
     }
 
@@ -300,20 +318,30 @@ private final class PillButton: NSButton {
             let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
             NSColor.white.withAlphaComponent(contrast ? 0.75 : hover ? 0.28 : 0.16).setStroke()
             outline.stroke()
-        case .finish:
-            let accent = isHighlighted ? NSColor.white : hover ? Surface.highlight : Surface.azure
-            accent.setFill()
+        case .cancel, .finish:
+            let color = purpose == .cancel
+                ? NSColor(white: isHighlighted ? 0.18 : hover ? 0.38 : 0.26, alpha: 1)
+                : (isHighlighted ? NSColor.white : hover ? Surface.highlight : Surface.azure)
+            color.setFill()
             NSBezierPath(ovalIn: NSRect(x: x, y: bounds.midY - face.height / 2,
                                         width: face.width, height: face.height)).fill()
-            NSColor.black.setStroke()
-            let tick = NSBezierPath()
-            tick.lineWidth = 2
-            tick.lineCapStyle = .round
-            tick.lineJoinStyle = .round
-            tick.move(to: NSPoint(x: bounds.midX - 4.5, y: bounds.midY))
-            tick.line(to: NSPoint(x: bounds.midX - 1.5, y: bounds.midY + 3.25))
-            tick.line(to: NSPoint(x: bounds.midX + 4.5, y: bounds.midY - 3.25))
-            tick.stroke()
+            let mark = NSBezierPath()
+            mark.lineWidth = 2
+            mark.lineCapStyle = .round
+            mark.lineJoinStyle = .round
+            if purpose == .cancel {
+                NSColor.white.setStroke()
+                mark.move(to: NSPoint(x: bounds.midX - 3.5, y: bounds.midY - 3.5))
+                mark.line(to: NSPoint(x: bounds.midX + 3.5, y: bounds.midY + 3.5))
+                mark.move(to: NSPoint(x: bounds.midX + 3.5, y: bounds.midY - 3.5))
+                mark.line(to: NSPoint(x: bounds.midX - 3.5, y: bounds.midY + 3.5))
+            } else {
+                NSColor.black.setStroke()
+                mark.move(to: NSPoint(x: bounds.midX - 4.5, y: bounds.midY))
+                mark.line(to: NSPoint(x: bounds.midX - 1.5, y: bounds.midY + 3.25))
+                mark.line(to: NSPoint(x: bounds.midX + 4.5, y: bounds.midY - 3.25))
+            }
+            mark.stroke()
         }
     }
 
@@ -373,12 +401,12 @@ private final class MicrophoneView: Surface {
             needsDisplay = true
         }
     }
-    private static let barCount = 13
+    private static let barCount = 10
     private var samples = [CGFloat](repeating: 0, count: MicrophoneView.barCount)
-    var showsFinish = false {
+    var showsActions = false {
         didSet {
-            guard showsFinish != oldValue else { return }
-            // Include the whole tick immediately, even when a quick second
+            guard showsActions != oldValue else { return }
+            // Include both actions immediately, even when a quick second
             // press arrives before the initial reveal has finished.
             layer?.mask = nil
             needsDisplay = true
@@ -429,14 +457,13 @@ private final class MicrophoneView: Surface {
         (state == .preparing ? NSColor.lightGray : Self.azure).setFill()
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let hasSound = samples.contains { $0 > 0 }
-        let count = showsFinish ? Self.barCount : 19
+        let count = showsActions ? 7 : 2 * Self.barCount - 1
         let center = count / 2
-        let start: CGFloat = showsFinish ? 12 : bounds.midX - CGFloat(center) * 4 - 1.25
+        let start = bounds.midX - CGFloat(center) * 4 - 1.25
         for i in 0..<count {
-            // Mirror the newest level out from the center of the held pill.
-            // In hands-free mode keep the trace on the left of the checkmark.
+            // Mirror the held waveform. Scroll the newest samples between × and ✓.
             let distance = abs(center - i)
-            let amplitude = samples[showsFinish ? i : samples.count - 1 - distance]
+            let amplitude = samples[showsActions ? samples.count - count + i : samples.count - 1 - distance]
             let energy = reduced && hasSound ? (i.isMultiple(of: 2) ? 0.3 : 0.65) : amplitude
             let taper = CGFloat(distance) / CGFloat(center)
             let resting: CGFloat = i.isMultiple(of: 2) ? 4 : 6

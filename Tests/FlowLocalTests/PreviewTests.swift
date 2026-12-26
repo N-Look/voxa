@@ -92,7 +92,7 @@ final class PreviewTests: XCTestCase {
     }
 
     @MainActor
-    func testExpandingMeterAndTranscriptLeaveOnlyTheHandsFreeTickClickable() async throws {
+    func testExpandingMeterAndTranscriptLeaveOnlyTheHandsFreeButtonsClickable() async throws {
         _ = NSApplication.shared
         try XCTSkipIf(NSScreen.screens.isEmpty, "No display is attached.")
         var presented: [NSPanel] = []
@@ -119,30 +119,39 @@ final class PreviewTests: XCTestCase {
         preview.listening(handsFree: false)
         XCTAssertEqual(panel.frame, compact)
         preview.setHandsFree(true)
+        let left = try XCTUnwrap(presented.dropLast().last)
         let target = try XCTUnwrap(presented.last)
         let tick = try XCTUnwrap(target.contentView as? NSButton)
-        XCTAssertFalse(target.ignoresMouseEvents)
-        XCTAssertFalse(target.canBecomeKey)
-        XCTAssertFalse(target.canBecomeMain)
-        XCTAssertTrue(tick.acceptsFirstMouse(for: nil))
-        XCTAssertTrue(tick.refusesFirstResponder)
-        XCTAssertEqual(tick.accessibilityLabel(), "Finish and paste")
-        XCTAssertEqual(tick.bounds.size, NSSize(width: 34, height: 34))
-        try checkHover(tick) { hovered in
-            let row = try centerRow(of: tick)
-            let width = CGFloat(row.filter { $0.alphaComponent > 0.5 }.count) * tick.bounds.width / CGFloat(row.count)
-            XCTAssertEqual(width, hovered ? 24 : 22, accuracy: 0.5)
+        XCTAssertLessThan(left.frame.maxX, target.frame.minX)
+        XCTAssertEqual(compact.midX - left.frame.midX, target.frame.midX - compact.midX)
+        for (window, label) in [(left, "Cancel dictation"), (target, "Finish and paste")] {
+            let button = try XCTUnwrap(window.contentView as? NSButton)
+            XCTAssertTrue(panel.frame.contains(window.frame))
+            XCTAssertEqual(window.frame.midY, compact.midY)
+            XCTAssertEqual(window.level, panel.level)
+            XCTAssertFalse(window.ignoresMouseEvents)
+            XCTAssertTrue(window.styleMask.contains(.nonactivatingPanel))
+            XCTAssertTrue(button.acceptsFirstMouse(for: nil))
+            XCTAssertTrue(button.refusesFirstResponder)
+            XCTAssertEqual(button.accessibilityLabel(), label)
+            XCTAssertEqual(button.bounds.size, NSSize(width: 34, height: 34))
+            try checkHover(button) { hovered in
+                XCTAssertFalse(window.canBecomeKey || window.canBecomeMain)
+                let row = try centerRow(of: button)
+                let width = CGFloat(row.filter { $0.alphaComponent > 0.5 }.count) * button.bounds.width / CGFloat(row.count)
+                XCTAssertEqual(width, hovered ? 24 : 22, accuracy: 0.5)
+            }
         }
-        XCTAssertTrue(panel.frame.contains(target.frame))
-        XCTAssertEqual(target.level, panel.level)
         XCTAssertEqual(panel.frame, compact)
         XCTAssertEqual(meter.frame.size, compact.size)
         XCTAssertNil(meter.layer?.mask)
         let tickFrame = target.frame
+        let cancelFrame = left.frame
         let words = "I can still see what I'm dictating."
         preview.update(text: words, settled: "I can still")
         XCTAssertEqual(transcript.accessibilityValue() as? String, words)
         XCTAssertEqual(target.frame, tickFrame)
+        XCTAssertEqual(left.frame, cancelFrame)
         XCTAssertGreaterThan(panel.frame.height, compact.height)
         XCTAssertEqual(panel.frame.minY, compact.minY)
         let before = panel.convertToScreen(transcript.convert(transcript.bounds, to: nil))
@@ -175,6 +184,36 @@ final class PreviewTests: XCTestCase {
     }
 
     @MainActor
+    func testCancelOnlyActsOnAnActiveHandsFreeTake() async throws {
+        _ = NSApplication.shared
+        try XCTSkipIf(NSScreen.screens.isEmpty, "No display is attached.")
+        var presented: [NSPanel] = []
+        let preview = PreviewPanel { presented.append($0) }
+        defer { preview.hide() }
+        var cancellations = 0
+        preview.onCancel = { [weak preview] in
+            cancellations += 1
+            preview?.idle()
+        }
+        preview.onFinish = { XCTFail("Cancel must never paste") }
+        preview.show(on: nil)
+        preview.listening(handsFree: true)
+        let cancel = try XCTUnwrap(presented.dropLast().last?.contentView as? NSButton)
+        let tick = try XCTUnwrap(presented.last?.contentView as? NSButton)
+        cancel.performClick(nil)
+        XCTAssertEqual(cancellations, 1)
+        cancel.performClick(nil)
+        tick.performClick(nil)
+        preview.show(on: nil)
+        preview.listening(handsFree: false)
+        cancel.performClick(nil)
+        preview.setHandsFree(true)
+        preview.finishing()
+        cancel.performClick(nil)
+        XCTAssertEqual(cancellations, 1)
+    }
+
+    @MainActor
     func testWaveformStaysVisibleThroughPausesInBothModes() async throws {
         _ = NSApplication.shared
         try XCTSkipIf(NSScreen.screens.isEmpty, "No display is attached.")
@@ -189,12 +228,13 @@ final class PreviewTests: XCTestCase {
         func checkWaveformOnly(handsFree: Bool) throws {
             XCTAssertEqual(meter.frame.size, NSSize(width: 100, height: 38))
             let row = try centerRow(of: meter)
-            XCTAssertTrue(row.contains(where: isBlue))
-            if !handsFree {
-                let margin = row.count * 8 / 100
-                XCTAssertFalse(row.prefix(margin).contains(where: isBlue))
-                XCTAssertFalse(row.suffix(margin).contains(where: isBlue))
-            }
+            let first = try XCTUnwrap(row.firstIndex(where: isBlue))
+            let last = try XCTUnwrap(row.lastIndex(where: isBlue))
+            // Hands-free bars must fit between the two 24-point hover circles.
+            let margin = row.count * (handsFree ? 31 : 8) / 100
+            XCTAssertGreaterThanOrEqual(first, margin)
+            XCTAssertGreaterThanOrEqual(row.count - 1 - last, margin)
+            XCTAssertLessThanOrEqual(abs(first - (row.count - 1 - last)), 1)
             // Ignore the outline, which can turn white in Increase Contrast.
             let inside = row.dropFirst(row.count / 10).dropLast(row.count / 10)
             XCTAssertFalse(inside.contains { $0.alphaComponent > 0.5 && $0.redComponent > 0.85 })

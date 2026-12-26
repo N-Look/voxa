@@ -39,7 +39,7 @@ final class DockPositionTests: XCTestCase {
     }
 
     @MainActor
-    func testIdleTranscriptAndCheckmarkMoveAsOneWithoutTakingFocus() async throws {
+    func testIdleTranscriptAndHandsFreeButtonsMoveAsOneWithoutTakingFocus() async throws {
         _ = NSApplication.shared
         guard let screen = NSScreen.main else { throw XCTSkip("No display attached.") }
         var windows: [NSPanel] = []
@@ -64,21 +64,24 @@ final class DockPositionTests: XCTestCase {
         let panel = try XCTUnwrap(windows.last)
         preview.listening(handsFree: true)
         preview.update(text: "The words stay above the Dock.", settled: "")
-        let action = try XCTUnwrap(windows.last)
-        XCTAssertFalse(action === panel)
+        let cancel = try XCTUnwrap(windows.dropLast().last)
+        let finish = try XCTUnwrap(windows.last)
+        let buttons = [(cancel, cancel.frame), (finish, finish.frame)]
         let originalPanel = panel.frame
-        let originalTick = action.frame
         let raisedDock = dock(for: screen)
         preview.dockMoved(to: raisedDock)
         XCTAssertGreaterThan(panel.frame.minY, raisedDock.maxY)
-        XCTAssertTrue(panel.frame.contains(action.frame))
-        XCTAssertEqual(panel.frame.minY - originalPanel.minY, action.frame.minY - originalTick.minY)
         XCTAssertLessThan(panel.level.rawValue, Int(CGWindowLevelForKey(.dockWindow)))
-        XCTAssertEqual(panel.level, action.level)
-        XCTAssertFalse(panel.canBecomeKey || action.canBecomeKey)
+        for (button, original) in buttons {
+            XCTAssertFalse(button === panel)
+            XCTAssertTrue(panel.frame.contains(button.frame))
+            XCTAssertEqual(panel.frame.minY - originalPanel.minY, button.frame.minY - original.minY)
+            XCTAssertEqual(panel.level, button.level)
+            XCTAssertFalse(panel.canBecomeKey || button.canBecomeKey)
+        }
         preview.dockMoved(to: nil)
         XCTAssertEqual(panel.frame, originalPanel)
-        XCTAssertEqual(action.frame, originalTick)
+        for (button, original) in buttons { XCTAssertEqual(button.frame, original) }
         preview.hide()
         let count = windows.count
         preview.dockMoved(to: raisedDock)

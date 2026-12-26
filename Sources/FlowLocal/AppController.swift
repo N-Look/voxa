@@ -142,6 +142,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             guard let self, !self.busy else { return }
             self.gesture.toggle()
         }
+        panel.onCancel = { [weak self] in self?.cancelListening() }
         panel.onFinish = { [weak self] in self?.finishListening() }
         gesture.onPending = { [weak self] pending in
             guard let self, !self.sleeping else { return }
@@ -168,7 +169,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             return self.coordinator.isHolding
         }
         gesture.onFinish = { [weak self] in self?.coordinator.release() }
-        gesture.onCancel = { [weak self] in self?.coordinator.cancelCurrent() }
+        gesture.onCancel = { [weak self] in
+            // Drop this preview immediately, even if an earlier paste is pending.
+            self?.panel.hide()
+            self?.coordinator.cancelCurrent()
+        }
         gesture.onInterrupt = { [weak self] in self?.coordinator.interrupt() }
     }
 
