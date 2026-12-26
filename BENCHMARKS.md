@@ -1,5 +1,15 @@
 # Speech and reliability checks
 
+## Voxa 0.5.0
+
+The signed build passed strict signature verification and both model manifest checks. Its signing requirement matched Flow Local 0.4.1. With IP networking blocked for the optimized test host, 116 tests passed and the two optional public dataset benchmarks were skipped. Core ML logged the existing E5RT shape diagnostic. Both model suites completed.
+
+The insertion checks used two AppKit editor windows and simulated app switches. They covered changing the selection while speaking, returning to the original editor, finishing by shortcut or checkmark, choosing the final app’s writing style and retaining text if the cursor moved during processing. The suite also exercised cancellation, queued takes and history. It did not record from the microphone or paste into a live Codex conversation.
+
+On 80 synthetic clips, Parakeet matched 74 exactly and made eight word errors across 404 reference words. The continuous test ran for 1,803 seconds with no missed anchors out of 1,856. These fixtures do not measure accuracy on an individual speaker’s accent.
+
+After relaunch, one copy of Voxa reported version 0.5.0, Parakeet v2 ready, Fn / Globe selected, and both microphone and Accessibility access allowed.
+
 ## Flow Local 0.4.1
 
 All 44 focused release checks passed, covering the overlay, shortcuts, sound effects, insertion and practice editor. The debug run with settings layouts passed 97 tests and skipped 16 opt-in tests. The app and both model manifests verified. Its signing requirement matched 0.4.0. The existing Core ML shape diagnostic appeared during release tests without a test failure.

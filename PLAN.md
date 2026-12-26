@@ -1,6 +1,10 @@
-# Local dictation for Mac
+# Voxa · Local dictation for Mac
 
 **Hold to speak. Release to paste.** A small, read-only preview shows what the Mac hears while you dictate in English. If you spot a mistake, let go, fix it where you’re typing, then hold the key again to continue at your current cursor.
+
+## Implementation in 0.5.0
+
+Voxa keeps Flow Local’s storage and signing identity. You can move between apps while speaking. Releasing the key, tapping again in hands-free mode, clicking the checkmark or choosing Finish and Paste selects the focused text field and its writing style. The insertion still checks the captured destination before writing. See the [current guide](README.md).
 
 ## Implementation in 0.4.0
 
