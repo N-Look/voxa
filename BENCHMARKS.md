@@ -1,5 +1,11 @@
 # Speech and reliability checks
 
+## Voxa 0.5.2
+
+All six preview tests passed. In both modes, offscreen rendering showed blue bars before the first sound and the same low bars after a pause. Simulated speech raised the bars. VoiceOver retained the recording state without an on-screen label. The idle, hover and checkmark images matched 0.5.1 byte for byte.
+
+The signing requirement matched 0.5.1 and both bundled model manifests verified. With IP networking denied, 110 optimized tests passed and nine optional tests were skipped. Core ML logged the existing E5RT shape diagnostic. The tests used synthetic audio without opening the microphone. After relaunch, a single copy of 0.5.2 was running with the idle control visible and Fn selected.
+
 ## Voxa 0.5.1
 
 The blank pill measures 46 × 10 points at rest and 50 × 12 on hover. The checkmark circle measures 22 points across, growing to 24 on hover, inside the same 34 × 34 point click target. Offscreen rendering checks verified the blank center, hover feedback, click targets and waveform appearance and disappearance in both recording modes. The display ignores levels below −48 dBFS and clears after three quiet samples. This threshold only affects the display. Loud background sounds can still move the meter.
