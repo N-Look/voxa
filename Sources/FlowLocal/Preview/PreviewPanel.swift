@@ -25,7 +25,6 @@ final class PreviewPanel {
         get { start.isEnabled }
         set {
             start.isEnabled = newValue
-            start.toolTip = newValue ? "Start hands-free dictation" : nil
             start.setAccessibilityLabel(newValue ? "Start hands-free dictation" : "Voxa unavailable")
             if mode == .idle { actionPanel.ignoresMouseEvents = !newValue }
         }
@@ -62,7 +61,7 @@ final class PreviewPanel {
     }
 
     func show(on screen: NSScreen?) {
-        let expanding = mode == .idle
+        let initialSize = mode == .idle ? start.faceSize : nil
         actionPanel.orderOut(nil)
         mode = .active
         self.screen = screen ?? pointerScreen
@@ -71,7 +70,7 @@ final class PreviewPanel {
         meter.showsFinish = false
         meter.state = .preparing
         place()
-        if expanding { meter.expand(from: start.size) }
+        if let initialSize { meter.expand(from: initialSize) }
         present(panel)
     }
 
@@ -230,6 +229,18 @@ private final class PillButton: NSButton {
     let size: NSSize
     var onPress: () -> Void = {}
 
+    // The visible shapes can change on hover without moving the click targets.
+    var faceSize: NSSize {
+        let hover = hovered && isEnabled && !isHighlighted
+        switch purpose {
+        case .start:
+            return hover ? NSSize(width: 50, height: 12) : NSSize(width: 46, height: 10)
+        case .finish:
+            let diameter: CGFloat = hover ? 24 : 22
+            return NSSize(width: diameter, height: diameter)
+        }
+    }
+
     init(_ purpose: Purpose) {
         self.purpose = purpose
         size = purpose == .start ? NSSize(width: 54, height: 18) : NSSize(width: 34, height: 34)
@@ -270,53 +281,33 @@ private final class PillButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         let hover = hovered && isEnabled
-        let accent = isHighlighted ? NSColor.white : hover ? Surface.highlight : Surface.azure
+        let face = faceSize
+        let x = bounds.midX - face.width / 2
         switch purpose {
         case .start:
-            let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 9, yRadius: 9)
+            // Keep the bottom edge anchored to the Dock. Leave the inside empty.
+            let rect = NSRect(x: x, y: bounds.maxY - face.height, width: face.width, height: face.height)
+            let radius = (face.height - 1) / 2
+            let outline = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5),
+                                       xRadius: radius, yRadius: radius)
             Surface.backdrop(hovered: hover).setFill()
             outline.fill()
             let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-            NSColor.white.withAlphaComponent(contrast ? 0.75 : hover ? 0.40 : 0.24).setStroke()
+            NSColor.white.withAlphaComponent(contrast ? 0.75 : hover ? 0.28 : 0.16).setStroke()
             outline.stroke()
-            if isEnabled {
-                accent.setFill()
-                // At rest the three ascending bars end in Voxa’s insertion cursor.
-                let heights: [CGFloat] = hover ? [5, 9, 12] : [4, 7, 10]
-                for (i, h) in heights.enumerated() {
-                    let bar = NSRect(x: bounds.midX - 8.5 + CGFloat(i) * 4,
-                                     y: bounds.midY - h / 2, width: 2.5, height: h)
-                    NSBezierPath(roundedRect: bar, xRadius: 1.25, yRadius: 1.25).fill()
-                }
-                let x = bounds.midX + 6
-                let extent: CGFloat = hover ? 6 : 5
-                let cursor = NSBezierPath()
-                cursor.lineWidth = 1.5
-                cursor.lineCapStyle = .round
-                cursor.move(to: NSPoint(x: x, y: bounds.midY - extent))
-                cursor.line(to: NSPoint(x: x, y: bounds.midY + extent))
-                for y in [bounds.midY - extent, bounds.midY + extent] {
-                    cursor.move(to: NSPoint(x: x - 1.5, y: y))
-                    cursor.line(to: NSPoint(x: x + 1.5, y: y))
-                }
-                accent.setStroke()
-                cursor.stroke()
-            } else {
-                NSColor.systemOrange.setFill()
-                NSBezierPath(ovalIn: bounds.insetBy(dx: (bounds.width - 6) / 2, dy: (bounds.height - 6) / 2)).fill()
-            }
         case .finish:
+            let accent = isHighlighted ? NSColor.white : hover ? Surface.highlight : Surface.azure
             accent.setFill()
-            let inset: CGFloat = hover && !isHighlighted ? 2 : 3
-            NSBezierPath(ovalIn: bounds.insetBy(dx: inset, dy: inset)).fill()
+            NSBezierPath(ovalIn: NSRect(x: x, y: bounds.midY - face.height / 2,
+                                        width: face.width, height: face.height)).fill()
             NSColor.black.setStroke()
             let tick = NSBezierPath()
-            tick.lineWidth = 2.4
+            tick.lineWidth = 2
             tick.lineCapStyle = .round
             tick.lineJoinStyle = .round
-            tick.move(to: NSPoint(x: 11, y: 17))
-            tick.line(to: NSPoint(x: 15.5, y: 21.5))
-            tick.line(to: NSPoint(x: 23, y: 13))
+            tick.move(to: NSPoint(x: bounds.midX - 4.5, y: bounds.midY))
+            tick.line(to: NSPoint(x: bounds.midX - 1.5, y: bounds.midY + 3.25))
+            tick.line(to: NSPoint(x: bounds.midX + 4.5, y: bounds.midY - 3.25))
             tick.stroke()
         }
     }
@@ -417,19 +408,24 @@ private final class MicrophoneView: Surface {
     }
 
     func sample(_ value: Float) {
-        guard state == .listening || state == .matching || state == .handsFree || state == .sample, value.isFinite,
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard state == .listening || state == .matching || state == .handsFree || state == .sample,
+              value.isFinite else { return }
+        // AudioFeed maps -60…-10 dBFS to 0…1. Ignore quiet room noise below
+        // -48 dBFS for display only. Never filter audio sent to recognition.
+        let level = value >= 0.24 ? CGFloat(min(1, value)) : 0
+        if level == 0 && samples.allSatisfy({ $0 == 0 }) { return }
         samples.removeFirst()
-        samples.append(CGFloat(min(1, max(0, value))))
+        samples.append(level)
+        // Bridge short gaps between syllables, then clear the whole trace.
+        if samples.suffix(3).allSatisfy({ $0 == 0 }) {
+            samples = Array(repeating: 0, count: Self.barCount)
+        }
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let active = state == .listening || state == .matching || state == .handsFree || state == .sample
-        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         // The checkmark itself indicates hands-free mode, even while matching
         // a voice. VoiceOver still gets the state via setAccessibilityValue.
-        var start: CGFloat = 11
         if !showsFinish {
             let label = state.rawValue as NSString
             let attrs: [NSAttributedString.Key: Any] = [
@@ -437,21 +433,27 @@ private final class MicrophoneView: Surface {
                 .foregroundColor: NSColor.white
             ]
             let size = label.size(withAttributes: attrs)
-            start = ((Self.base.width - size.width - 45) / 2).rounded()
-            label.draw(at: NSPoint(x: start + 45, y: (bounds.midY - size.height / 2).rounded()),
+            label.draw(at: NSPoint(x: (bounds.midX - size.width / 2).rounded(),
+                                   y: (bounds.midY - size.height / 2).rounded()),
                        withAttributes: attrs)
         }
-        (active ? Self.azure : NSColor.lightGray).setFill()
-        let count = showsFinish ? Self.barCount : 9
+        guard samples.contains(where: { $0 > 0 }) else { return }
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        Self.azure.setFill()
+        // Frame the held status symmetrically so it stays still during pauses.
+        let count = showsFinish ? Self.barCount : 5
         let center = count / 2
         for (i, amplitude) in samples.suffix(count).enumerated() {
-            let quiet: CGFloat = active ? (i.isMultiple(of: 2) ? 0.3 : 0.65) : 0
-            let energy = reduced ? quiet : amplitude
+            let energy = reduced ? (i.isMultiple(of: 2) ? 0.3 : 0.65) : amplitude
             let taper = CGFloat(abs(center - i)) / CGFloat(center)
-            let rest: CGFloat = showsFinish && !i.isMultiple(of: 2) ? 5 : 3
-            let height = rest + (energy * (18 - 10 * taper)).rounded()
-            let bar = NSRect(x: start + CGFloat(i) * 4, y: bounds.midY - height / 2, width: 2.5, height: height)
+            let height = 3 + (energy * (18 - 10 * taper)).rounded()
+            let bar = NSRect(x: 12 + CGFloat(i) * 4, y: bounds.midY - height / 2, width: 2.5, height: height)
             NSBezierPath(roundedRect: bar, xRadius: 1.25, yRadius: 1.25).fill()
+            if !showsFinish {
+                var mirror = bar
+                mirror.origin.x = bounds.width - bar.maxX
+                NSBezierPath(roundedRect: mirror, xRadius: 1.25, yRadius: 1.25).fill()
+            }
         }
     }
 }

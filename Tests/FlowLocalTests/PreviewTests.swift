@@ -4,14 +4,33 @@ import XCTest
 
 final class PreviewTests: XCTestCase {
     @MainActor
-    private func pixels(of view: NSView) throws -> Data {
+    private func bitmap(of view: NSView) throws -> NSBitmapImageRep {
         let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: bitmap)
-        return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        return bitmap
     }
 
     @MainActor
-    private func checkHover(_ button: NSButton) throws {
+    private func pixels(of view: NSView) throws -> Data {
+        try XCTUnwrap(bitmap(of: view).representation(using: .png, properties: [:]))
+    }
+
+    // All bars cross the horizontal center. Account for transparent hit padding
+    // around the controls and use the actual backing resolution of each view.
+    @MainActor
+    private func centerRow(of view: NSView) throws -> [NSColor] {
+        let image = try bitmap(of: view)
+        let rows = (0..<image.pixelsHigh).filter {
+            (image.colorAt(x: image.pixelsWide / 2, y: $0)?.alphaComponent ?? 0) > 0.1
+        }
+        let y = rows.isEmpty ? image.pixelsHigh / 2 : rows[rows.count / 2]
+        return try (0..<image.pixelsWide).map {
+            try XCTUnwrap(image.colorAt(x: $0, y: y)?.usingColorSpace(.sRGB))
+        }
+    }
+
+    @MainActor
+    private func checkHover(_ button: NSButton, inspect: (Bool) throws -> Void) throws {
         let options: NSTrackingArea.Options = [.activeAlways, .mouseEnteredAndExited, .inVisibleRect]
         XCTAssertTrue(button.trackingAreas.contains { $0.options.isSuperset(of: options) })
         // Exercise only this off-screen control. No event goes to the system.
@@ -21,7 +40,9 @@ final class PreviewTests: XCTestCase {
         }
         let original = try pixels(of: button)
         let frame = button.frame
+        try inspect(false)
         button.mouseEntered(with: try event(.mouseEntered))
+        try inspect(true)
         XCTAssertNotEqual(try pixels(of: button), original)
         XCTAssertEqual(button.frame, frame)
         button.mouseExited(with: try event(.mouseExited))
@@ -46,12 +67,23 @@ final class PreviewTests: XCTestCase {
         XCTAssertTrue(idle.ignoresMouseEvents)
         XCTAssertFalse(start.isEnabled)
         XCTAssertEqual(start.accessibilityLabel(), "Voxa unavailable")
+        func checkBlank() throws {
+            XCTAssertNil(start.toolTip)
+            let row = try centerRow(of: start)
+            let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ||
+                NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            XCTAssertTrue(row[(row.count / 3)..<(2 * row.count / 3)].allSatisfy {
+                $0.alphaComponent > 0.1 && (opaque || $0.alphaComponent < 1) &&
+                    max($0.redComponent, $0.greenComponent, $0.blueComponent) < 0.03
+            })
+        }
+        try checkBlank()
         preview.isReady = true
         XCTAssertFalse(idle.ignoresMouseEvents)
         XCTAssertTrue(start.acceptsFirstMouse(for: nil))
         XCTAssertTrue(start.refusesFirstResponder)
         XCTAssertEqual(start.accessibilityLabel(), "Start hands-free dictation")
-        try checkHover(start)
+        try checkHover(start) { _ in try checkBlank() }
         start.performClick(nil)
         XCTAssertEqual(starts, 1)
         preview.hide()
@@ -93,7 +125,12 @@ final class PreviewTests: XCTestCase {
         XCTAssertTrue(tick.acceptsFirstMouse(for: nil))
         XCTAssertTrue(tick.refusesFirstResponder)
         XCTAssertEqual(tick.accessibilityLabel(), "Finish and paste")
-        try checkHover(tick)
+        XCTAssertEqual(tick.bounds.size, NSSize(width: 34, height: 34))
+        try checkHover(tick) { hovered in
+            let row = try centerRow(of: tick)
+            let width = CGFloat(row.filter { $0.alphaComponent > 0.5 }.count) * tick.bounds.width / CGFloat(row.count)
+            XCTAssertEqual(width, hovered ? 24 : 22, accuracy: 0.5)
+        }
         XCTAssertTrue(panel.frame.contains(target.frame))
         XCTAssertEqual(target.level, panel.level)
         XCTAssertEqual(meter.frame.width, panel.frame.width)
@@ -120,6 +157,33 @@ final class PreviewTests: XCTestCase {
         XCTAssertEqual(target.frame, idle)
         tick.performClick(nil)
         XCTAssertEqual(finishes, 1)
+    }
+
+    @MainActor
+    func testWaveformAppearsWithSoundAndClearsAfterSilenceInBothModes() async throws {
+        _ = NSApplication.shared
+        try XCTSkipIf(NSScreen.screens.isEmpty, "No display is attached.")
+        var presented: [NSPanel] = []
+        let preview = PreviewPanel { presented.append($0) }
+        defer { preview.hide() }
+        preview.show(on: nil)
+        let meter = try XCTUnwrap(presented.last?.contentView?.subviews.first { !($0 is TranscriptView) })
+        func hasWaveform() throws -> Bool {
+            try centerRow(of: meter).contains { $0.alphaComponent > 0.3 && $0.blueComponent - $0.redComponent > 0.15 }
+        }
+        for handsFree in [false, true] {
+            preview.listening(handsFree: handsFree)
+            XCTAssertEqual(meter.accessibilityValue() as? String, handsFree ? "Hands-free" : "Listening")
+            XCTAssertFalse(try hasWaveform())
+            for _ in 0..<20 { preview.setLevel(0.02) }
+            XCTAssertFalse(try hasWaveform())
+            for _ in 0..<20 { preview.setLevel(0.8) }
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                XCTAssertTrue(try hasWaveform())
+            }
+            for _ in 0..<20 { preview.setLevel(0) }
+            XCTAssertFalse(try hasWaveform())
+        }
     }
 
     @MainActor

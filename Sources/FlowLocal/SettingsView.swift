@@ -182,7 +182,7 @@ struct SettingsView: View {
                     Divider().frame(height: 20)
                     SettingRow("Idle indicator") {
                         Toggle("Idle indicator", isOn: $app.idleIndicator).flowSwitch()
-                    }.help("Show the small waveform above the Dock. Click it for hands-free dictation.")
+                    }.help("Show a small blank pill above the Dock. Click it for hands-free dictation.")
                 }
             }
             .flowGroup()
