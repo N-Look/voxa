@@ -2,9 +2,23 @@
 
 **Hold to speak. Release to paste.** A small, read-only preview shows what the Mac hears while you dictate in English. If you spot a mistake, let go, fix it where you’re typing, then hold the key again to continue at your current cursor.
 
-This is the design and acceptance plan for Flow Local, a personal Mac app.
+## Implementation in 0.2.0
 
-## What using it should feel like
+The original plan below describes the 0.1 release. The core interaction is unchanged. Voice capture ends on release. The preview cannot be edited, clicked or used to send anything. Correct words where they were inserted, then hold again.
+
+The newer build adds the following choices.
+
+- The local build can fetch checksum-pinned Parakeet v2 weights once and package them inside the signed app. Parakeet is the default in that bundle. The app itself never downloads a model. An Apple-only build still works when suitable English assets are already present.
+- Overlapping windows follow quiet gaps. A long pause settles the preceding phrase in memory while the current hold stays open. Only a release or an explicit finish can cause automatic insertion.
+- Smart cleanup handles some English restarts and corrections after release. Light and Verbatim are available. Local dictionary, snippets and per-app styles are optional. Corrections never change a previous hold.
+- Hands-free mode is optional. A practice editor supports the same release, edit and resume workflow without sending anything to another app.
+- The most recent original and formatted text are recoverable in memory for one minute by default. You can turn this off. Failed or uncertain insertions remain separately available for manual copy until copied, discarded or quit.
+
+See the [current instructions](README.md) and [measured checks](BENCHMARKS.md) for shipped behaviour and what still needs testing with a real microphone.
+
+## Original 0.1 plan
+
+### What using it should feel like
 
 Imagine dictating an email. You say “Let’s move the review to Thursday” and see “Tuesday” in the preview. Release the key. The whole phrase lands in the email, including “Tuesday” if the recognizer still got it wrong. Delete that word in the email, then hold the key and say “Thursday at three.” Release again. The email now reads “Let’s move the review to Thursday at three.”
 
@@ -18,7 +32,7 @@ Imagine dictating an email. You say “Let’s move the review to Thursday” an
 
 The preview is entirely passive. It ignores clicks, never takes keyboard focus and has no editor or action buttons. Use readable type, a clear microphone state, VoiceOver support and reduced motion. Choose the easiest conflict-free hold key during setup and allow rebinding in the menu bar.
 
-## Can it run without downloads?
+### Can it run without downloads?
 
 The Mac in this workspace has Apple silicon, macOS 26.5.1, Xcode 26.0.1 and Swift 6.2. Use those tools and Apple frameworks only. Start with Canadian English because it matches this Mac’s language setting.
 
@@ -30,7 +44,7 @@ The Mac in this workspace has Apple silicon, macOS 26.5.1, Xcode 26.0.1 and Swif
 
 **Default to zero downloads.** Test with networking off and no model installation calls. If no installed engine passes, leave recording disabled and explain what is missing. Only offer an [Apple-managed language download](https://developer.apple.com/documentation/speech/assetinventory) as a separate, explicit choice. Never silently switch to an online recognizer. No third-party packages, account, API keys, local server or subscription.
 
-## How each hold works
+### How each hold works
 
 - **One press, one take.** Give each hold a unique identifier. Ignore key repeat and duplicate releases. Releasing before the microphone is ready cancels startup. An empty take leaves the field and clipboard untouched.
 - **Stream the words.** Use [Apple’s ordered results, audio ranges and finality flags](https://developer.apple.com/documentation/speech/speechtranscriber/result) to replace tentative text in place. Append settled phrases once. Keep the newest words visible and retain the full take for release.
@@ -38,7 +52,7 @@ The Mac in this workspace has Apple silicon, macOS 26.5.1, Xcode 26.0.1 and Swif
 - **Start fresh.** Each press reads the destination again. Preserve spacing across consecutive holds and avoid forcing a period at every release. A rapid second press can start listening while the first finishes. Keep results in order and account for cursor movement caused by the app’s own previous paste only.
 - **Handle interruptions.** Stop capture on microphone loss, sleep and screen lock. Use registered shortcut events for press and release. If the keyboard disconnects before a release arrives, offer **Stop Listening** in the menu bar. Suppress automatic insertion on interruption. If recognition stalls or insertion fails, preserve the available text in memory for manual copy. Hide it while locked and never restart the mic automatically.
 
-## Local design and permissions
+### Local design and permissions
 
 Build a Swift menu bar app with SwiftUI and a [nonactivating AppKit panel](https://developer.apple.com/documentation/appkit/nspanel/becomeskeyonlyifneeded) that ignores mouse events. Register both press and release for the chosen shortcut with macOS. Avoid monitoring general keystrokes.
 
@@ -57,7 +71,7 @@ Build a Swift menu bar app with SwiftUI and a [nonactivating AppKit panel](https
 
 Save only preferences. No app-managed recordings, transcript history, analytics or text in logs. Clear each take after successful insertion or discard. Failed takes held in memory are lost on quit.
 
-## Build order and acceptance checks
+### Build order and acceptance checks
 
 Complete each step before depending on it. All timing figures below are proposed targets to measure on this Mac.
 
@@ -71,4 +85,4 @@ Complete each step before depending on it. All timing figures below are proposed
 
 **First release boundary** — One Mac, English, hold-to-talk, a read-only preview and automatic paste on release. Corrections happen in the destination app. Manual copy is a fallback for failed or unsupported insertions.
 
-**Later** — Explore optional, on-device cleanup and formatting. For example, “Meet Tuesday, actually no, Thursday” could become “Meet Thursday.” Until then the app passes through the recognizer’s words without interpreting corrections or rewriting earlier text.
+**Follow-up delivered in 0.2.0** — With Smart cleanup, “Meet Tuesday, actually no, Thursday” can become “Meet Thursday.” Verbatim keeps the original words.

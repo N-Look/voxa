@@ -1,57 +1,65 @@
 # Flow Local
 
-A Mac menu bar app for English dictation. Hold the shortcut shown in Settings to talk. The default is **Control + Shift + Space**. The floating preview shows the last three lines while you speak. Release to insert the whole take at the original cursor.
+Private English dictation for macOS 26. Hold a shortcut to talk, watch three lines of live text at the bottom of the screen, and release to paste once. The preview never takes focus. Flow Local never presses Return.
 
-## Use it
+## Start dictating
 
-1. Open **Flow Local.app** in the project's `build` folder. The waveform in the menu bar opens settings. **Preview** shows an example without using the microphone.
-2. Allow **Microphone** for dictation. Enable **Flow Local** in **System Settings → Privacy & Security → Accessibility** for automatic insertion. Without Accessibility you can still dictate and copy the text from the waveform menu.
-3. Click a text field, hold the shortcut and speak. The dotted underline marks words that may change. Release to insert. Silence alone never pastes or sends a message.
-4. If you see a mistake, release, correct it in the destination app and hold again. Each hold starts at the current cursor. The preview ignores clicks.
+1. Open **Flow Local.app**. Click the waveform in the menu bar and choose **Settings**. The sidebar shows the active speech engine and the app version.
+2. In **Audio & access**, allow the microphone. Enable **Flow Local** in **System Settings → Privacy & Security → Accessibility** to insert text in other apps. If you leave that off, the practice field still works and the menu offers manual copy.
+3. In **Dictation**, click the field under **Try it here**. Hold the shortcut shown on the page, wait for **Listening**, speak, then release all the keys. The original default is **Control + Shift + Space**. Existing choices are preserved, including **Control + Option + Space**.
+4. Try the same in a blank chat composer. If you spot an error, release, fix it in the destination and hold again. A fresh hold uses the new selection or caret.
 
-You can select a different shortcut in Settings, including F5, F6 or F13. Depending on keyboard settings you may need to hold fn with a function key. The microphone uses the current macOS input device.
+**Escape** cancels the active take if macOS makes the shortcut available. You can also use **Cancel Dictation** in the menu. **Finish and Paste** ends the hold normally. **Stop Listening** stops automatic insertion and keeps any available words for manual copy. The optional **Hands-free** switch registers Control + Option + Shift + Space to start or finish a longer take with a tap. It is off by default.
 
-### Test insertion without speaking
+The practice field is temporary. It supports selection, typing and Undo. It clears when you change pages or close Settings. **Show preview** demonstrates the overlay without the mic. **Audio & access → Test Paste** makes the next shortcut within one minute insert “Flow Local test” once without recording.
 
-Once Accessibility is enabled, click **Test Paste**. Within one minute, focus a blank field and hold your shortcut briefly, then release every key. The next hold inserts “Flow Local test” once without using the mic. The test disarms after that hold or after one minute. In a chat, delete the test phrase when done. Flow Local never presses Return.
+## Recognition and writing style
 
-## If text does not appear
+- **Parakeet v2** is the default when bundled. It runs locally through Core ML. The first launch may take several seconds to prepare. Apple speech is available during warmup if installed. **Audio & access** can switch to Apple permanently. The older Apple recognizer requires on-device mode and may request Speech Recognition access.
+- **System default** follows the Mac’s input device. A microphone chosen by name applies only to Flow Local. If it disconnects, reconnect it or choose another input.
+- **Verbatim** passes the recognizer’s words through without cleanup, dictionary rules or snippets. The recognizer itself may add punctuation or format numbers.
+- **Light** removes common hesitations and some repeated starts. **Smart** also applies clear self-corrections within the current take. Try “Let’s meet Tuesday at three, actually no, Thursday” in **Writing style**. It keeps “at three”. “Scratch that” or “Never mind” after a sentence can cancel that thought. These are local English rules. Ambiguous speech can still be misheard or edited incorrectly.
+- Say “new line” or “new paragraph” between phrases. For a numbered list, pause after “first”, “second” and “third”. Spoken punctuation like “comma” and “question mark” can be switched on separately. Standard, casual and lowercase styles are available. Casual drops the final period. Lowercase also keeps dictionary capitalization.
+- **Writing style → App styles** lets you choose a different style for a specific app. For example, use Casual for Messages and Standard for Codex. The choice applies when the hold starts. It uses the application identifier and requires no document contents.
+- **Dictionary** fixes the spelling of recurring names and technical terms in the finished text. Add an optional mishearing, or leave it blank to set capitalization. **Snippets** replace a spoken phrase with saved text, including multiple lines. Longer phrases win. Expansions do not trigger further replacements.
 
-- A changed selection, missing access, secure field or unsupported editor can prevent direct insertion. Open the waveform menu to copy the take by time, then paste it yourself. If insertion could not be confirmed, check the field first to avoid duplicating text.
-- A microphone disconnection, sleep or screen lock stops the recording. If a keyboard disconnects and macOS misses the release, choose **Stop Listening** in the waveform menu. Available text from interrupted holds is kept for manual copy. Nothing is retried automatically.
-- If the shortcut is already registered by another application, choose another in Settings.
-- In Codex, release all modifiers too. The app waits up to two seconds for them to clear before posting Command-V. If macOS requests pasteboard access, allow it to preserve the previous clipboard. If the permission prompt interrupts the first attempt, check the field and try the sample again.
-- Quit and reopen after a permission change if macOS requests it. A local rebuild can change the app's signature. If access stops working, re-enable the rebuilt copy in Privacy & Security.
-- If local English recognition is unavailable, check the Mac's installed English language support and choose **Retry**. The app has no model downloader or cloud fallback.
+## If a word or a paste goes missing
 
-## Privacy and scope
+- For up to one minute, **Copy Last Dictation** retrieves the latest completed text. **Copy Original Before Cleanup** appears if formatting changed it. Disable this in **Audio & access**, or choose **Forget Last Dictation**. This recovery copy lives only in memory and clears on lock, sleep or quit.
+- Check the field before copying. If the app blocks a paste or reports an uncertain write, the menu keeps a separate manual copy by time until copied, discarded or quit. A changed selection, unavailable clipboard, lost focus, locked screen or protected field can block insertion. Interrupted recordings are never retried automatically.
+- In Codex, leave the composer focused and release all modifiers. The app waits for the shortcut to clear before posting Command-V. If it cannot verify delivery, it does not repeat the paste. If macOS requests pasteboard access, allowing access lets Flow Local preserve the clipboard. Try **Test Paste** again if that prompt interrupted insertion.
+- If the shortcut is reserved by another app, choose a different one. For F5 or F6, you may also need fn. After permission changes, relaunch if macOS requests it.
 
-Flow Local uses Apple's on-device Canadian English speech model. The fallback recognizer only runs with on-device recognition required and may need a separate Speech Recognition permission. No API keys, external packages, background server, recording files or saved transcript history are used.
+## What stays on this Mac
 
-The app inspects the focused field and selection through Accessibility. For spacing it requests the characters immediately next to the insertion point when supported. Native direct insertion leaves the clipboard alone.
+Flow Local runs without a server, cloud account or API key. It does not save recordings or a transcript history. It stores preferences, microphone choice, the names and identifiers of apps you add for custom styles, dictionary and snippets locally. Dictation audio is buffered in memory during a take. The Parakeet encoder uses overlapping windows of up to 15 seconds. Long pauses settle the previous words while the microphone stays active. The app does not keep the whole recording.
 
-For Codex and text fields without direct replacement, Flow Local temporarily puts the text on this Mac's clipboard and posts Command-V to the selected app. It restores the prior items and formats unless someone has copied newer content. Unreadable, concealed, promised or very large clipboard data can block automatic paste. Manual copy replaces the clipboard. Other apps, including clipboard managers and the receiving app, may retain text.
+Accessibility checks the foreground app, window and control. When supported, the app checks the selection and reads up to two characters on the left and one on the right for spacing. Native direct insertion leaves the clipboard alone. Codex can expose a web view without an exact caret. For Codex and other fields without direct selection replacement, Flow Local briefly places plain text on the current Mac’s clipboard, sends Command-V to the checked process and restores prior items unless the clipboard changed. Inaccessible, concealed, promised or very large clipboard data can prevent this. Manual copy replaces clipboard contents. Clipboard managers and destination apps may retain or sync text.
 
-The app rechecks the destination before posting. Codex may expose its web view or window without an exact selection, so keep the cursor in the intended field until the preview disappears. If the editor cannot confirm delivery, Flow Local treats a sent Command-V as complete. It does not retry or retain a second copy.
+## Build and roll back
 
-Takes saved for manual recovery remain in memory until copied, discarded or the app exits. The app saves shortcut and setup preferences. Automatic rewriting, formatting and conversational corrections are deferred. See [the plan](PLAN.md).
-
-## Build and verify
-
-Use macOS 26 and Xcode 26 with Swift 6.2. This repository is a Swift package with no package dependencies. Quit any running copy before replacing the bundle.
+Use macOS 26 and Xcode 26 with Swift 6.2. There are no Swift package dependencies. Quit any running copy before replacing it.
 
 ```sh
+make parakeet       # Optional one-time download, about 464 MB
 make app
-open "build/Flow Local.app"
+open "build/Flow Local.app" --args --settings
 ```
 
-This checkout uses the development certificate fingerprint stored in the Git-ignored `.signing-identity` file. A fresh checkout defaults to an ad hoc signature. Pass `SIGN_IDENTITY` to make to override it. A stable signing identity helps macOS recognize later builds. Launch the app bundle so macOS can identify the app and its permission descriptions.
+A fresh checkout without the download builds with Apple speech alone. The download command fetches the pinned [Fluid Inference Core ML conversion](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml) of [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2), checks SHA-256 hashes and caches files under `.build/Models`. The weights are embedded in the signed bundle. The app has no downloader. See [model attribution](Packaging/Parakeet.txt).
+
+This checkout uses the certificate fingerprint in the Git-ignored `.signing-identity` file. A fresh checkout uses ad hoc signing unless you pass `SIGN_IDENTITY` to make. Use a stable signing identity and launch the app bundle to help preserve permissions.
+
+The packaging step verifies a separate bundle before swapping it into place. A successful update prints the path to its previous signed copy under `.build/Packages`. Keep the build and project on the same volume. Use a separate path such as `make app APP="build/0.2.0/Flow Local.app"` to prepare an update while another copy is running. Save any pending manual copies before quitting. Only run one version at a time.
+
+For a non-destructive rollback from source, build the previous version in a separate worktree. Quit the new copy first so both versions never compete for the shortcut.
 
 ```sh
-make test
-FLOW_LOCAL_SPEECH_TEST=1 swift test
+git worktree add --detach .build/rollback-0.1.2 7190e36
+make -C .build/rollback-0.1.2 app SIGN_IDENTITY="$(cat .signing-identity)"
+open ".build/rollback-0.1.2/build/Flow Local.app"
 ```
 
-The second command includes the installed English speech model tests. They use temporary synthesized audio made by macOS and never open the microphone. For an end-to-end check, use a blank TextEdit document. Dictate a phrase, release, replace one word manually, then dictate the rest. Verify the edit remains, the new text appears once and the clipboard stays untouched. Repeat with networking disabled to check offline operation.
+Run `make test` for the fast checks, `make speech-test` for Apple speech or `make check-models` after fetching Parakeet. To verify the model in a specific app and exercise both engines with IP networking blocked for the test host, use `sh Tools/check-offline.sh "build/Flow Local.app"`. These tests use temporary synthetic fixtures and never open the microphone. See [accuracy and reliability checks](BENCHMARKS.md) for reproducible measurements and limitations.
 
-To remove Flow Local, quit from the waveform menu, remove its access in Privacy & Security and move the app bundle to the Trash. No login item or service is installed.
+To remove Flow Local, quit from the waveform menu, remove its access in Privacy & Security and move the bundle to the Trash. It installs no background service or login item.
