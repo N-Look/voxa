@@ -34,7 +34,7 @@ final class ContinuousSpeechTests: XCTestCase {
             let log = "LIVE \(detail) updates=\(updates) peakMB=\(stats.ru_maxrss / 1_048_576)\n"
             FileHandle.standardError.write(Data(log.utf8))
         }
-        let result = try await LocalSpeech.transcribeFixture(file, engine: .parakeet, repetitions: count,
+        let result = try await LocalSpeech.transcribeFixture(file, engine: .parakeet, repetitions: count, review: true,
             onRelease: { release = .now }) { text in
                 preview.update(text: text, settled: "", width: 440)
                 let elapsed = start.duration(to: .now)

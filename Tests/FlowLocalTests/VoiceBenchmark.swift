@@ -30,7 +30,7 @@ final class VoiceBenchmark: XCTestCase {
         let models = try VoiceModels(directory: VoiceTests.models)
         let recognizer = try ParakeetModel(directory: ParakeetTests.directory)
         func score(_ samples: [Float], _ reference: [String]) throws -> Int {
-            var stream = ParakeetStream()
+            var stream = ParakeetStream(review: env["FLOW_REVIEW_TEST"] == "1")
             _ = try samples.withUnsafeBufferPointer {
                 try stream.append($0, preview: false, recognize: recognizer.recognize)
             }

@@ -60,6 +60,7 @@ final class PracticeTests: XCTestCase {
         window.contentView = editor
         XCTAssertTrue(window.makeFirstResponder(editor))
         let holds = HoldCoordinator<EditorTarget>()
+        let history = try testHistory()
         let key = HoldShortcut()
         let preview = TranscriptView()
         defer { key.close() }
@@ -75,6 +76,7 @@ final class PracticeTests: XCTestCase {
             synth.waitUntilExit()
             XCTAssertEqual(synth.terminationStatus, 0)
             let original = editor.string
+            let initialCount = history.entries.count
             var sawPreview = false
             var finished = 0
             let recording = RecordedTake(file: file) { [weak key] in key?.handle(down: false) }
@@ -83,6 +85,7 @@ final class PracticeTests: XCTestCase {
                     preview.update(text: text, settled: settled, width: 440)
                     sawPreview = sawPreview || !preview.isHidden
                     XCTAssertEqual(editor.string, original, "Changed text before key release")
+                    XCTAssertEqual(history.entries.count, initialCount, "A partial preview was logged")
                     XCTAssertTrue(window.firstResponder === editor)
                 }
                 if event == .idle { preview.clear() }
@@ -91,7 +94,7 @@ final class PracticeTests: XCTestCase {
             let target = try XCTUnwrap(PracticeInsertion(editor))
             key.onPress = {
                 holds.press(speech: recording, target: .practice(target),
-                            formatter: DictationFormatter(DictationSettings()))
+                            formatter: DictationFormatter(DictationSettings()), saveFinal: history.recorder())
             }
             defer {
                 holds.onEvent = { _ in }
@@ -109,6 +112,9 @@ final class PracticeTests: XCTestCase {
             XCTAssertTrue(preview.isHidden)
             XCTAssertEqual(finished, 1)
             XCTAssertTrue(holds.uninserted.isEmpty)
+            await history.flush()
+            XCTAssertNil(history.issue)
+            XCTAssertEqual(history.entries.count, initialCount + 1)
         }
 
         try await dictate("Please move the review to Tuesday.")
@@ -122,6 +128,9 @@ final class PracticeTests: XCTestCase {
         XCTAssertEqual(normalized, RecognitionBenchmark.words("Please move the review to Thursday at three."))
         editor.undoManager?.undo()
         XCTAssertEqual(editor.string, afterEdit)
+        XCTAssertEqual(history.entries.map { RecognitionBenchmark.words($0.text).map { $0 == "3" ? "three" : $0 } },
+                       [RecognitionBenchmark.words("Thursday at three."),
+                        RecognitionBenchmark.words("Please move the review to Tuesday.")])
     }
 
     @MainActor
@@ -217,7 +226,7 @@ private final class RecordedTake: SpeechSession {
                onFailure: @escaping (String) -> Void) async throws {
         result = Task { [file, release] in
             do {
-                return try await LocalSpeech.transcribeFixture(file, engine: .parakeet,
+                return try await LocalSpeech.transcribeFixture(file, engine: .parakeet, review: true,
                                                                onRelease: release, onText: onText)
             } catch {
                 onFailure("Local fixture failed")
