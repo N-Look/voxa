@@ -34,6 +34,12 @@ struct DictationSettings: Equatable, Codable {
     var rules: [SpokenRule] = []
     var learnCorrections: Bool?
     var pendingCorrections: [CorrectionEvidence]?
+    var fastSpeech: Bool?
+
+    var reviewsSpeech: Bool {
+        get { fastSpeech ?? true }
+        set { fastSpeech = newValue }
+    }
 
     private static let key = "dictation.v1"
 

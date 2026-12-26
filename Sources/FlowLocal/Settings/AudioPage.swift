@@ -39,6 +39,10 @@ struct AudioPage: View {
                         }.padding(.bottom, 12)
                     }
                 }.flowGroup()
+                SettingRow("Recheck fast speech", detail: "Parakeet listens again at slower speeds when speech is fast or unclear. Pasting may take a moment longer.") {
+                    Toggle("Recheck fast speech", isOn: $app.settings.reviewsSpeech).flowSwitch()
+                        .disabled(!app.preferParakeet)
+                }.flowGroup()
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Permissions").font(.headline)
                     VStack(spacing: 0) {

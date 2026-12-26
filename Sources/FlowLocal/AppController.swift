@@ -253,7 +253,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             disarmTest()
             speech = PasteSample()
         } else if ready, let engine {
-            speech = LocalSpeech(engine: engine, microphoneUID: microphoneUID)
+            speech = LocalSpeech(engine: engine, microphoneUID: microphoneUID, review: settings.reviewsSpeech)
         } else {
             if probing { showNotice("Checking on-device speech. Try again shortly.") }
             else { showSettings() }

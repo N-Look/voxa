@@ -39,6 +39,7 @@ final class LocalSpeech {
 
     private let engine: SpeechEngine
     private let microphoneUID: String
+    private let review: Bool
     private let feed = AudioFeed()
     private var phase = Phase.idle
     private var mic: AVAudioEngine?
@@ -55,9 +56,10 @@ final class LocalSpeech {
     private var onFailure: ((String) -> Void)?
     private(set) var settledText = ""
 
-    init(engine: SpeechEngine, microphoneUID: String = "") {
+    init(engine: SpeechEngine, microphoneUID: String = "", review: Bool = false) {
         self.engine = engine
         self.microphoneUID = microphoneUID
+        self.review = review
     }
 
     /// On some systems AssetInventory reports "supported" even when shared
@@ -165,7 +167,7 @@ final class LocalSpeech {
             let inputs = try feed.inputs(from: source, to: format, level: meter)
             reader = Task { [weak self] in
                 do {
-                    let final = try await ParakeetService.shared.transcribe(inputs: inputs) { [weak self] text, settled in
+                    let final = try await ParakeetService.shared.transcribe(inputs: inputs, review: self?.review ?? false) { [weak self] text, settled in
                         guard let self, self.phase != .closed else { return }
                         self.settledText = settled
                         self.onText?(text)
@@ -317,13 +319,13 @@ final class LocalSpeech {
     /// partial-result handling and release path, without opening a microphone.
     static func transcribeFixture(
         _ file: URL, engine: SpeechEngine = .analyzer, realtime: Bool = true,
-        repetitions: Int = 1, onRelease: () -> Void = {},
+        repetitions: Int = 1, review: Bool = false, onRelease: () -> Void = {},
         onText: @escaping (String) -> Void
     ) async throws -> String {
         guard file.isFileURL else { throw SpeechFailure.audio }
         let audio = try AVAudioFile(forReading: file)
         let format = audio.processingFormat
-        let take = LocalSpeech(engine: engine)
+        let take = LocalSpeech(engine: engine, review: review)
         defer { take.cancel() }
         take.onText = onText
         if engine == .analyzer { take.feed.primeAppleSpeech(format) }

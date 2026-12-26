@@ -23,10 +23,11 @@ actor ParakeetService {
 
     func transcribe(
         inputs: some AsyncSequence<AnalyzerInput, Error> & Sendable,
+        review: Bool = false,
         onUpdate: @escaping @MainActor @Sendable (String, String) -> Void
     ) async throws -> String {
         guard let model else { throw SpeechFailure.unavailable }
-        var stream = ParakeetStream()
+        var stream = ParakeetStream(review: review)
         var nextPreview = ContinuousClock.now
         for try await input in inputs {
             try Task.checkCancellation()
@@ -65,6 +66,9 @@ struct ParakeetStream {
     private var carry: [Word] = []
     private var carryLength = Self.overlap
     private var lastText = ""
+    private let review: Bool
+
+    init(review: Bool = false) { self.review = review }
 
     mutating func append(_ buffer: UnsafeBufferPointer<Float>, preview: Bool,
                          recognize: Recognize) throws -> Update? {
@@ -106,7 +110,7 @@ struct ParakeetStream {
         }
         if preview && newSamples - lastPreview >= 6_400 {
             lastPreview = newSamples
-            let text = Self.join(prefix, try decode(samples, recognize))
+            let text = Self.join(prefix, try decode(samples, recognize, provisional: true))
             if !text.isEmpty && text != lastText {
                 lastText = text
                 result = Update(text: text, settled: prefix)
@@ -171,33 +175,29 @@ struct ParakeetStream {
         }
     }
 
-    private func decode(_ audio: [Float], _ recognize: Recognize, padding: Int = 0) throws -> [Word] {
+    private func decode(_ audio: [Float], _ recognize: Recognize, padding: Int = 0,
+                        provisional: Bool = false) throws -> [Word] {
         guard Self.hasVariation(audio) else { return carry }
         let padded = padding == 0 ? audio : audio + repeatElement(Float.zero, count: padding)
+        var input = padded
         let tokens: [ParakeetModel.Token]
         if audio.count < 2 * ParakeetModel.rate {
             // The first word of a brief hold can start at frame zero. Add
             // leading context in memory. This window is too short to have
             // an overlap, so its token times are not used for stitching.
             let lead = [Float](repeating: 0, count: 12_000)
-            let short = try recognize(lead + padded)
-            tokens = short.isEmpty && padding > 0 ? try recognize(padded) : short
+            input = lead + padded
+            let short = try recognize(input)
+            if short.isEmpty && padding > 0 {
+                input = padded
+                tokens = try recognize(input)
+            } else { tokens = short }
         } else {
             tokens = try recognize(padded)
         }
-        var words: [Word] = []
-        var separated = false
-        for token in tokens {
-            let piece = token.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if token.text.hasPrefix(" ") { separated = true }
-            if piece.isEmpty { continue }
-            if words.isEmpty || separated {
-                words.append(Word(text: piece, sample: token.sample))
-            } else {
-                words[words.count - 1].text.append(piece)
-            }
-            separated = false
-        }
+        let original = SpeechReview.Reading(tokens: tokens)
+        let words = review && !provisional
+            ? try SpeechReview.review(original, audio: input, recognize: recognize) : original.words
         return Self.stitch(previous: carry, current: words, overlap: carryLength)
     }
 

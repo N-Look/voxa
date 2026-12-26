@@ -62,7 +62,8 @@ final class RecognitionBenchmark: XCTestCase {
             count += reference.count
             let clipStart = ContinuousClock.now
             do {
-                let text = try await LocalSpeech.transcribeFixture(url, engine: engine, realtime: false) { _ in }
+                let text = try await LocalSpeech.transcribeFixture(url, engine: engine, realtime: false,
+                                                                  review: env["FLOW_REVIEW_TEST"] == "1") { _ in }
                 let score = Self.distance(reference, Self.words(text))
                 errors += score
                 if score == 0 { exact += 1 }
