@@ -10,6 +10,7 @@ final class PreviewPanel {
     private let transcript = TranscriptView()
     private let meter = MicrophoneView()
     private var screen: NSScreen?
+    private var handsFree = false
 
     init() {
         panel.isOpaque = false
@@ -35,7 +36,10 @@ final class PreviewPanel {
         panel.orderFrontRegardless()
     }
 
-    func listening(handsFree: Bool) { meter.state = handsFree ? .handsFree : .listening }
+    func listening(handsFree: Bool, matchingVoice: Bool = false) {
+        self.handsFree = handsFree
+        meter.state = matchingVoice ? .matching : (handsFree ? .handsFree : .listening)
+    }
     func move(to screen: NSScreen?) {
         guard let screen, screen != self.screen else { return }
         self.screen = screen
@@ -47,6 +51,7 @@ final class PreviewPanel {
 
     func update(text: String, settled: String) {
         guard !meter.isHidden else { return }
+        if meter.state == .matching, !text.isEmpty { meter.state = handsFree ? .handsFree : .listening }
         transcript.update(text: text, settled: settled, width: width)
         place()
     }
@@ -117,6 +122,7 @@ private final class MicrophoneView: Surface {
     enum State: String {
         case sample = "Example"
         case preparing = "Starting…"
+        case matching = "My Voice"
         case listening = "Listening"
         case handsFree = "Hands-free"
         case finishing = "Finishing…"
@@ -137,7 +143,7 @@ private final class MicrophoneView: Surface {
     }
 
     func sample(_ value: Float) {
-        guard state == .listening || state == .handsFree || state == .sample, value.isFinite,
+        guard state == .listening || state == .matching || state == .handsFree || state == .sample, value.isFinite,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         samples.removeFirst()
         samples.append(CGFloat(min(1, max(0, value))))
@@ -145,7 +151,7 @@ private final class MicrophoneView: Surface {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let active = state == .listening || state == .handsFree || state == .sample
+        let active = state == .listening || state == .matching || state == .handsFree || state == .sample
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let label = state.rawValue as NSString
         let attrs: [NSAttributedString.Key: Any] = [

@@ -21,6 +21,16 @@ enum FlowLocalMain {
 final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, ObservableObject {
     private let coordinator = HoldCoordinator<EditorTarget>()
     private let corrections = CorrectionObserver()
+    let voice: VoiceSetup
+
+    override convenience init() {
+        self.init(voice: VoiceSetup())
+    }
+
+    init(voice: VoiceSetup) {
+        self.voice = voice
+        super.init()
+    }
     weak var practice: PracticeTextView?
     private let key = HoldShortcut()
     private let toggleKey = HoldShortcut()
@@ -67,13 +77,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     @Published private(set) var testNextHold = false
 
     var ready: Bool {
-        bound && engine != nil && mic == .authorized && (engine != .legacy || speech == .authorized)
+        voice.ready && bound && engine != nil && mic == .authorized && (engine != .legacy || speech == .authorized)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
+        voice.changed = { [weak self] in
+            self?.objectWillChange.send()
+            self?.updateIcon()
+        }
+        voice.restoreIfNeeded()
         key.onPress = { [weak self] in
             guard let self else { return }
             if self.latched { self.coordinator.release() } else { self.pressed() }
@@ -123,6 +138,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         escape.close()
         chordEscape.close()
         sleeping = true
+        voice.cancel()
         corrections.stop()
         forgetRecent()
         coordinator.interrupt()
@@ -190,7 +206,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             }
             probing = false
             refreshPermissions()
-            if !ready { showSettings() }
+            if !ready, !voice.busy { showSettings() }
         }
     }
 
@@ -246,14 +262,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
 
     private func pressed(handsFree: Bool = false) {
         guard !sleeping, !coordinator.isHolding else { return }
+        guard !voice.busy else {
+            showNotice("My Voice is busy. Try again when setup finishes.")
+            return
+        }
         corrections.stop(accept: true)
         refreshPermissions()
         let speech: any SpeechSession
         if testNextHold {
             disarmTest()
             speech = PasteSample()
+        } else if !voice.ready {
+            showNotice("Open My Voice in Settings to retry setup or turn filtering off.")
+            return
         } else if ready, let engine {
-            speech = LocalSpeech(engine: engine, microphoneUID: microphoneUID, review: settings.reviewsSpeech)
+            speech = LocalSpeech(engine: engine, microphoneUID: microphoneUID, review: settings.reviewsSpeech,
+                                 voice: voice.enabled ? voice.profile : nil)
         } else {
             if probing { showNotice("Checking on-device speech. Try again shortly.") }
             else { showSettings() }
@@ -340,7 +364,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             dismiss?.cancel()
             panel.show(on: nil)
         case .listening:
-            if runningSample { panel.sample() } else { panel.listening(handsFree: latched) }
+            if runningSample { panel.sample() }
+            else { panel.listening(handsFree: latched, matchingVoice: voice.enabled) }
         case let .transcript(text, settled): panel.update(text: text, settled: settled)
         case let .level(value): panel.setLevel(value)
         case .finishing: panel.finishing()
@@ -380,7 +405,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
 
     private func updateIcon() {
-        let symbol = busy ? "waveform.circle.fill" : (coordinator.uninserted.isEmpty ? "waveform" : "waveform.badge.exclamationmark")
+        let symbol = busy || voice.phase == .recording ? "waveform.circle.fill" :
+            (coordinator.uninserted.isEmpty ? "waveform" : "waveform.badge.exclamationmark")
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Flow Local")
             ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: "Flow Local")
         image?.isTemplate = true
@@ -409,6 +435,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
 
     func windowWillClose(_ notification: Notification) {
+        voice.cancel()
         corrections.stop()
         practice?.clear()
     }
@@ -426,7 +453,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         }
 
         let title = ready ? "Hold \(shortcut.label) to dictate" : "Set up dictation to get started"
-        if coordinator.isHolding {
+        if voice.canCancel {
+            _ = add("Cancel Voice Setup", #selector(cancelVoiceSetup))
+        } else if coordinator.isHolding {
             _ = add("Finish and Paste", #selector(finishListening))
             _ = add("Stop Listening", #selector(stopListening))
             _ = add("Cancel Dictation", #selector(cancelListening))
@@ -465,6 +494,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         key.reset()
         coordinator.interrupt()
     }
+
+    @objc private func cancelVoiceSetup() { voice.cancel() }
 
     @objc private func finishListening() {
         key.reset()
@@ -546,6 +577,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
 
     @objc private func suspend() {
         sleeping = true
+        voice.cancel()
         corrections.stop()
         forgetRecent()
         disarmTest()

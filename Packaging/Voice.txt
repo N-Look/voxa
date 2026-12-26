@@ -1,0 +1,13 @@
+My Voice uses two on-device models. The bundled model files and filter constants are unmodified.
+
+VoxLock by Arbaz Siddiqui
+https://github.com/arbazsiddiqui/voxlock
+Core ML conversion by AuWhale
+https://huggingface.co/AuWhale/auwhale-voxlock-coreml/tree/e569052490b06ac64926d4bb866080f7e5f41bf8
+
+ECAPA-TDNN speaker verification by SpeechBrain
+https://huggingface.co/speechbrain/spkrec-ecapa-voxceleb
+Core ML conversion by Enzo Labs
+https://huggingface.co/enzolabs/ecapa-tdnn-coreml/tree/63b5971457021835bf1703dddf9ab34148646b4f
+
+Both conversions use the Apache License, Version 2.0. See LICENSE.txt.

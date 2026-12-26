@@ -41,6 +41,10 @@ func checkDestination() throws -> Bool {
        !files.fileExists(atPath: ".build/Models/Parakeet") {
         throw PackagingError("Run make parakeet to restore the model or choose a new APP path for Apple speech only.")
     }
+    if files.fileExists(atPath: destination.appendingPathComponent("Contents/Resources/MyVoice").path),
+       !files.fileExists(atPath: ".build/Models/MyVoice") {
+        throw PackagingError("Run make voice to restore My Voice before replacing this bundle.")
+    }
     return true
 }
 
@@ -61,6 +65,7 @@ func assemble() throws {
     try files.copyItem(atPath: "Packaging/Info.plist", toPath: contents.appendingPathComponent("Info.plist").path)
     try files.copyItem(atPath: "build/AppIcon.icns", toPath: resources.appendingPathComponent("AppIcon.icns").path)
     try run("/bin/sh", ["Packaging/Parakeet.sh", "embed", resources.appendingPathComponent("Parakeet").path])
+    try run("/bin/sh", ["Packaging/Voice.sh", "embed", resources.appendingPathComponent("MyVoice").path])
     try run("/usr/bin/codesign", ["--force", "--options", "runtime", "--sign", CommandLine.arguments[2],
                                  "--entitlements", "Packaging/FlowLocal.entitlements", staged.path])
     try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged.path])

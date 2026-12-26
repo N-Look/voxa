@@ -1,6 +1,6 @@
 APP := build/Flow Local.app
 SIGN_IDENTITY ?= $(if $(wildcard .signing-identity),$(shell cat .signing-identity),-)
-.PHONY: app run test speech-test parakeet check-models
+.PHONY: app run test speech-test parakeet voice check-models
 
 app: build/AppIcon.icns
 	swift build -c release
@@ -8,6 +8,9 @@ app: build/AppIcon.icns
 
 parakeet:
 	sh Packaging/Parakeet.sh fetch
+
+voice:
+	sh Packaging/Voice.sh fetch
 
 build/AppIcon.icns: Packaging/Icon.swift
 	mkdir -p build/AppIcon.iconset
@@ -24,4 +27,4 @@ speech-test:
 	FLOW_LOCAL_SPEECH_TEST=1 swift test --filter SpeechFixtureTests
 
 check-models:
-	FLOW_LOCAL_SPEECH_TEST=1 FLOW_PARAKEET_TEST=1 FLOW_DICTATION_TEST=1 FLOW_LAYOUT_TEST=1 swift test
+	FLOW_LOCAL_SPEECH_TEST=1 FLOW_PARAKEET_TEST=1 FLOW_DICTATION_TEST=1 FLOW_LAYOUT_TEST=1 FLOW_VOICE_TEST=1 swift test

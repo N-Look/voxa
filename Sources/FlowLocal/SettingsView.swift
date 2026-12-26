@@ -2,7 +2,7 @@ import SwiftUI
 
 enum SettingsPage: String, CaseIterable {
     case dictation = "Dictation", style = "Writing style", words = "Dictionary"
-    case snippets = "Snippets", audio = "Audio & access"
+    case snippets = "Snippets", voice = "My Voice", audio = "Audio & access"
 
     var symbol: String {
         switch self {
@@ -10,6 +10,7 @@ enum SettingsPage: String, CaseIterable {
         case .style: "textformat"
         case .words: "character.book.closed"
         case .snippets: "text.quote"
+        case .voice: "person.wave.2"
         case .audio: "slider.horizontal.3"
         }
     }
@@ -55,6 +56,7 @@ struct SettingsView: View {
                 case .style: StylePage(app: app)
                 case .words: VocabularyPage(app: app, kind: .word)
                 case .snippets: VocabularyPage(app: app, kind: .snippet)
+                case .voice: VoicePage(app: app, voice: app.voice)
                 case .audio: AudioPage(app: app)
                 }
                 Spacer(minLength: 0)
@@ -88,7 +90,7 @@ struct SettingsView: View {
             .padding(.horizontal, 4)
             .padding(.bottom, 19)
             ForEach(SettingsPage.allCases, id: \.self) { destination in
-                if destination == .audio { Divider().padding(.horizontal, 9).padding(.vertical, 8) }
+                if destination == .voice { Divider().padding(.horizontal, 9).padding(.vertical, 8) }
                 Button {
                     page = destination
                 } label: {
@@ -98,7 +100,8 @@ struct SettingsView: View {
                         Text(destination.rawValue).font(.system(size: 13, weight: .medium))
                             .lineLimit(1).minimumScaleFactor(0.90)
                         Spacer(minLength: 0)
-                        if destination == .audio && (!app.accessibility || !app.ready) && !app.probing {
+                        if destination == .audio && (!app.accessibility || !app.ready && app.voice.ready) && !app.probing
+                            || destination == .voice && !app.voice.ready && !app.voice.busy {
                             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
                         }
                     }
@@ -140,6 +143,8 @@ struct SettingsView: View {
     }
 
     private var status: String {
+        if app.voice.phase == .recording { return "Recording sample" }
+        if app.voice.busy { return "Preparing voice…" }
         if app.busy { return "Dictating" }
         if app.ready { return app.accessibility ? "Ready" : "Copy only" }
         return app.probing ? "Preparing…" : "Check setup"
@@ -170,7 +175,8 @@ struct SettingsView: View {
                     Image(systemName: "info.circle").foregroundStyle(Color.flowAccent)
                     Text(setupInformation).font(.callout).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("Audio & access") { page = .audio }
+                    if app.voice.ready { Button("Audio & access") { page = .audio } }
+                    else { Button("My Voice") { page = .voice } }
                 }.frame(minHeight: 32)
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -191,6 +197,7 @@ struct SettingsView: View {
 
     private var setupInformation: String {
         if app.testNextHold { return "The next hold uses sample text with the mic off." }
+        if !app.voice.ready { return app.voice.issue ?? "Preparing My Voice…" }
         if let error = app.modelIssue { return error }
         if !app.ready { return app.probing ? "Preparing on-device speech…" : "Finish setup to start dictating." }
         return "Enable Accessibility to paste into other apps."

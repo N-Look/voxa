@@ -42,8 +42,11 @@ final class LocalSpeech {
     private let review: Bool
     private let feed = AudioFeed()
     private var phase = Phase.idle
-    private var mic: AVAudioEngine?
-    private var routeObserver: NSObjectProtocol?
+    private let capture = MicrophoneCapture()
+    private let voice: VoiceProfile?
+    private let voiceService: VoiceService
+    private var filtering: Task<Void, Never>?
+    private var verified: AudioFeed?
     private var analyzer: SpeechAnalyzer?
     private var recognizer: SFSpeechRecognizer?
     private var recognition: SFSpeechRecognitionTask?
@@ -56,10 +59,13 @@ final class LocalSpeech {
     private var onFailure: ((String) -> Void)?
     private(set) var settledText = ""
 
-    init(engine: SpeechEngine, microphoneUID: String = "", review: Bool = false) {
+    init(engine: SpeechEngine, microphoneUID: String = "", review: Bool = false,
+         voice: VoiceProfile? = nil, voiceService: VoiceService = .shared) {
         self.engine = engine
         self.microphoneUID = microphoneUID
         self.review = review
+        self.voice = voice
+        self.voiceService = voiceService
     }
 
     /// On some systems AssetInventory reports "supported" even when shared
@@ -105,26 +111,11 @@ final class LocalSpeech {
         self.onLevel = onLevel
         self.onFailure = onFailure
         do {
-            let audio = AVAudioEngine()
-            let input = audio.inputNode
-            try Microphone.select(microphoneUID, input: input)
-            let hardware = input.inputFormat(forBus: 0)
-            guard hardware.channelCount > 0, hardware.sampleRate > 0 else { throw SpeechFailure.microphone }
-            let format = input.outputFormat(forBus: 0)
-            guard format.channelCount > 0, format.sampleRate > 0 else { throw SpeechFailure.microphone }
-            mic = audio
-            if engine == .analyzer { feed.primeAppleSpeech(format) }
-            input.installTap(onBus: 0, bufferSize: 1024, format: nil, block: feed.tap())
-            routeObserver = NotificationCenter.default.addObserver(
-                forName: .AVAudioEngineConfigurationChange, object: audio, queue: nil
-            ) { [weak self] _ in
-                Task { @MainActor in
-                    guard self?.phase == .listening else { return }
-                    self?.fail(SpeechFailure.audio)
-                }
+            let format = try capture.start(uid: microphoneUID, feed: feed,
+                                           prime: engine == .analyzer && voice == nil) { [weak self] in
+                guard self?.phase == .listening else { return }
+                self?.fail(SpeechFailure.audio)
             }
-            audio.prepare()
-            try audio.start()
             beginRecognition(source: format)
         } catch {
             cancel()
@@ -156,8 +147,37 @@ final class LocalSpeech {
     }
 
     private func prepare(source: AVAudioFormat) async throws {
+        var format = source
+        var destination = feed
+        if let voice {
+            guard let mono = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1) else {
+                throw SpeechFailure.audio
+            }
+            let output = AudioFeed()
+            verified = output
+            if engine == .analyzer { output.primeAppleSpeech(mono) }
+            // Meter the live mic for immediate feedback while verification
+            // buffers speech. The meter only receives a scalar volume level.
+            let input = try feed.inputs(from: source, to: mono) { [weak self] level in
+                guard self?.phase == .listening else { return }
+                self?.onLevel?(level)
+            }
+            filtering = Task { [weak self, voiceService] in
+                do { try await voiceService.filter(inputs: input, profile: voice, output: output) }
+                catch {
+                    guard !Task.isCancelled else { return }
+                    self?.fail((error as? VoiceError) ?? .processing)
+                }
+            }
+            format = mono
+            destination = output
+        }
+        try await prepareRecognizer(feed: destination, source: format)
+    }
+
+    private func prepareRecognizer(feed: AudioFeed, source: AVAudioFormat) async throws {
         let meter: @MainActor @Sendable (Float) -> Void = { [weak self] level in
-            guard self?.phase == .listening else { return }
+            guard self?.phase == .listening, self?.voice == nil else { return }
             self?.onLevel?(level)
         }
         switch engine {
@@ -236,7 +256,7 @@ final class LocalSpeech {
     func stop() async throws -> String {
         guard phase == .listening else { throw CancellationError() }
         phase = .finishing
-        stopMic()
+        capture.stop()
         // A key tap can end before the first audio callback. The analyzer
         // cannot finalize a stream with no sample times, so close it now.
         guard feed.hasAudio else {
@@ -249,25 +269,18 @@ final class LocalSpeech {
             // Under sustained load Apple's finalization can outlast the
             // startup watchdog. Capture has stopped. A result still completes
             // immediately, and cancellation or a changed target blocks paste.
-            armDeadline(after: .seconds(engine == .analyzer ? 8 : 3))
+            armDeadline(after: .seconds(engine == .analyzer || voice != nil ? 8 : 3))
             // Legacy ends when its reader reaches the sealed feed. Analyzer
             // needs an explicit finish, and start must have returned first.
             guard engine == .analyzer else { return }
             Task { [weak self, preparation] in
                 await preparation?.value
+                await self?.filtering?.value
                 guard self?.phase == .finishing, let analyzer = self?.analyzer else { return }
                 do { try await analyzer.finalizeAndFinishThroughEndOfInput() }
                 catch { self?.fail(error) }
             }
         }
-    }
-
-    private func stopMic() {
-        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
-        routeObserver = nil
-        mic?.stop()
-        mic?.inputNode.removeTap(onBus: 0)
-        mic = nil
     }
 
     private func complete() {
@@ -281,7 +294,9 @@ final class LocalSpeech {
 
     private func fail(_ error: Error) {
         guard phase != .closed else { return }
-        let reason = error as? SpeechFailure ?? .interrupted
+        let reason: Error
+        if let voice = error as? VoiceError { reason = voice }
+        else { reason = error as? SpeechFailure ?? .interrupted }
         let notify = phase == .listening ? onFailure : nil
         close(with: .failure(reason))
         notify?(reason.localizedDescription)
@@ -294,11 +309,15 @@ final class LocalSpeech {
     private func close(with result: Result<String, Error>) {
         guard phase != .closed else { return }
         phase = .closed
-        stopMic()
+        capture.stop()
         deadline?.cancel()
         preparation?.cancel()
         preparation = nil
         reader?.cancel()
+        filtering?.cancel()
+        filtering = nil
+        verified?.cancel()
+        verified = nil
         if case .failure = result {
             feed.cancel()
             recognition?.cancel()
@@ -319,16 +338,17 @@ final class LocalSpeech {
     /// partial-result handling and release path, without opening a microphone.
     static func transcribeFixture(
         _ file: URL, engine: SpeechEngine = .analyzer, realtime: Bool = true,
-        repetitions: Int = 1, review: Bool = false, onRelease: () -> Void = {},
+        repetitions: Int = 1, review: Bool = false, voice: VoiceProfile? = nil, voiceService: VoiceService = .shared,
+        onRelease: () -> Void = {},
         onText: @escaping (String) -> Void
     ) async throws -> String {
         guard file.isFileURL else { throw SpeechFailure.audio }
         let audio = try AVAudioFile(forReading: file)
         let format = audio.processingFormat
-        let take = LocalSpeech(engine: engine, review: review)
+        let take = LocalSpeech(engine: engine, review: review, voice: voice, voiceService: voiceService)
         defer { take.cancel() }
         take.onText = onText
-        if engine == .analyzer { take.feed.primeAppleSpeech(format) }
+        if engine == .analyzer && voice == nil { take.feed.primeAppleSpeech(format) }
         take.beginRecognition(source: format)
         let start = ContinuousClock.now
         var frames = 0

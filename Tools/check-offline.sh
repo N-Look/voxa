@@ -10,6 +10,11 @@ model="$app/Contents/Resources/Parakeet"
 test -d "$model" || { echo 'Choose a bundle containing Parakeet.' >&2; exit 1; }
 root="$PWD"
 (cd "$model" && shasum -a 256 -cs "$root/Packaging/Parakeet.sha256")
+voice="$app/Contents/Resources/MyVoice"
+if [ -d "$voice" ]; then
+    (cd "$voice" && shasum -a 256 -cs "$root/Packaging/Voice.sha256")
+    export FLOW_VOICE_MODEL_DIR="$voice" FLOW_VOICE_TEST=1
+fi
 echo 'Verified the app signature and model manifest.'
 swift build -c release --build-tests --scratch-path .build/offline-tests -Xswiftc -enable-testing
 export FLOW_PARAKEET_MODEL_DIR="$model"

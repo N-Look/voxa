@@ -163,7 +163,7 @@ final class PracticeTests: XCTestCase {
             throw XCTSkip("Set FLOW_LAYOUT_TEST=1 to render local settings pages")
         }
         _ = NSApplication.shared
-        let app = AppController()
+        let app = AppController(voice: VoiceSetup(available: true, configured: false))
         let originalIcon = NSApp.applicationIconImage
         if let icon = NSImage(contentsOfFile: "build/AppIcon.icns") { NSApp.applicationIconImage = icon }
         defer { NSApp.applicationIconImage = originalIcon }

@@ -46,7 +46,7 @@ struct AudioPage: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Permissions").font(.headline)
                     VStack(spacing: 0) {
-                        permission("Microphone", detail: "Listens only during dictation.",
+                        permission("Microphone", detail: "Used during dictation and voice setup.",
                                    allowed: app.mic == .authorized,
                                    request: app.mic == .notDetermined, action: app.requestMic)
                         if app.engine == .legacy {
@@ -73,7 +73,7 @@ struct AudioPage: View {
                            detail: "Copy the original or cleaned text from the menu. Memory only, cleared on lock or quit. Failed takes stay available for manual copy.") {
                     Toggle("Keep last dictation", isOn: $app.settings.recoverLast).flowSwitch()
                 }.flowGroup()
-                Text("Audio is processed on this Mac. Flow Local saves your preferences, dictionary and snippets. It has no recording library or cloud account.")
+                Text("Audio is processed on this Mac. Flow Local saves preferences, dictionary entries, snippets and an optional encrypted voice profile. It has no recording library or cloud account.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(.horizontal, 1)
         }
