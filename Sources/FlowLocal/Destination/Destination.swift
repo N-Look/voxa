@@ -8,6 +8,7 @@ final class Destination {
     enum Route { case direct, paste }
 
     static var isTrusted: Bool { AXIsProcessTrusted() }
+    static var secureInput: Bool { IsSecureEventInputEnabled() }
     static func requestAccess() {
         let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
@@ -39,13 +40,18 @@ final class Destination {
     struct Capture {
         let target: Destination?
         let problem: String?
-        init(_ target: Destination) { self.target = target; problem = nil }
-        init(_ problem: String) { target = nil; self.problem = problem }
+        let blocksHistory: Bool
+        init(_ target: Destination) { self.target = target; problem = nil; blocksHistory = false }
+        init(_ problem: String, blocksHistory: Bool = false) {
+            target = nil
+            self.problem = problem
+            self.blocksHistory = blocksHistory
+        }
     }
 
     static func capture() -> Capture {
+        guard !secureInput else { return Capture("Secure input is active.", blocksHistory: true) }
         guard isTrusted else { return Capture("Enable Accessibility for Flow Local to paste.") }
-        guard !IsSecureEventInputEnabled() else { return Capture("Secure input is active.") }
         guard let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier > 0, front.processIdentifier != getpid()
         else { return Capture("Click a text field before dictating.") }
@@ -72,16 +78,16 @@ final class Destination {
         let subrole: CFTypeRef?
         do {
             guard let name = try field.attribute(kAXRoleAttribute) as? String else {
-                return Capture("Couldn’t identify the focused control.")
+                return Capture("Couldn’t identify the focused control.", blocksHistory: true)
             }
             role = name
             subrole = try field.attribute(kAXSubroleAttribute)
         } catch {
-            return Capture("Couldn’t verify the focused control.")
+            return Capture("Couldn’t verify the focused control.", blocksHistory: true)
         }
         let enabled = try? field.attribute(kAXEnabledAttribute)
         guard accepts(role: role, subrole: subrole, enabled: enabled, codex: isCodex) else {
-            return Capture("The focused control can’t receive dictation.")
+            return Capture("The focused control can’t receive dictation.", blocksHistory: true)
         }
 
         let selection = field.selectedRange

@@ -4,12 +4,6 @@ import CryptoKit
 import XCTest
 @testable import FlowLocal
 
-private struct TemporaryVoiceKey: VoiceKeyStore {
-    let secret = SymmetricKey(size: .bits256)
-    func key(create: Bool) throws -> SymmetricKey { secret }
-    func remove() throws {}
-}
-
 final class VoiceTests: XCTestCase {
     static var models: URL {
         URL(filePath: ProcessInfo.processInfo.environment["FLOW_VOICE_MODEL_DIR"] ?? ".build/Models/MyVoice")
@@ -28,7 +22,7 @@ final class VoiceTests: XCTestCase {
 
     func testVoiceProfileStaysEncryptedLocalAndCanBeForgotten() throws {
         let root = try folder()
-        let keys = TemporaryVoiceKey()
+        let keys = TemporaryKey()
         let vault = VoiceVault(directory: root.appending(path: "voice"), keys: keys)
         let profile = VoiceProfile(
             reference: VoiceReference(magnitude: [Float](repeating: 0.1234, count: 257 * 376),
@@ -44,7 +38,7 @@ final class VoiceTests: XCTestCase {
         XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
         XCTAssertEqual(try vault.read().signature, profile.signature)
         XCTAssertEqual(try vault.read().reference.context, profile.reference.context)
-        XCTAssertThrowsError(try VoiceVault(directory: vault.directory, keys: TemporaryVoiceKey()).read())
+        XCTAssertThrowsError(try VoiceVault(directory: vault.directory, keys: TemporaryKey()).read())
         try vault.save(profile)
         var changed = try Data(contentsOf: vault.file)
         XCTAssertNotEqual(first, changed)
@@ -62,7 +56,7 @@ final class VoiceTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         defaults.set(true, forKey: "myVoice.enabled")
-        let service = VoiceService(directory: nil, vault: VoiceVault(directory: try folder(), keys: TemporaryVoiceKey()))
+        let service = VoiceService(directory: nil, vault: VoiceVault(directory: try folder(), keys: TemporaryKey()))
         let controller = VoiceSetup(defaults: defaults, service: service, available: false, configured: false)
         XCTAssertFalse(controller.ready)
         controller.restoreIfNeeded()
@@ -123,7 +117,7 @@ final class VoiceTests: XCTestCase {
     func testOnlyVerifiedSpeechReachesPreviewAndFinalResult() async throws {
         try requireModels()
         let folder = try folder()
-        let vault = VoiceVault(directory: folder.appending(path: "test-vault"), keys: TemporaryVoiceKey())
+        let vault = VoiceVault(directory: folder.appending(path: "test-vault"), keys: TemporaryKey())
         let service = VoiceService(directory: Self.models, vault: vault)
         let example = try samples(synthesize(folder, "profile", "Samantha", Self.sample))
         let profile = try await service.enroll(Array(example.prefix(128_000)))

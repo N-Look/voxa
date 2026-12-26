@@ -22,13 +22,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     private let coordinator = HoldCoordinator<EditorTarget>()
     private let corrections = CorrectionObserver()
     let voice: VoiceSetup
+    let history: DictationHistory
+    @Published var selectedPage: SettingsPage?
 
     override convenience init() {
         self.init(voice: VoiceSetup())
     }
 
-    init(voice: VoiceSetup) {
+    init(voice: VoiceSetup, history: DictationHistory? = nil) {
         self.voice = voice
+        self.history = history ?? DictationHistory()
         super.init()
     }
     weak var practice: PracticeTextView?
@@ -89,6 +92,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             self?.updateIcon()
         }
         voice.restoreIfNeeded()
+        history.refresh()
         key.onPress = { [weak self] in
             guard let self else { return }
             if self.latched { self.coordinator.release() } else { self.pressed() }
@@ -132,6 +136,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         return true
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard history.hasPendingChanges else { return .terminateNow }
+        sleeping = true
+        Task {
+            await history.flush()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         key.close()
         toggleKey.close()
@@ -147,6 +161,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         panel.hide()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         DistributedNotificationCenter.default().removeObserver(self)
+        NotificationCenter.default.removeObserver(self)
     }
 
     func allowHandsFree(_ enabled: Bool) {
@@ -293,17 +308,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         let originalPID = front?.processIdentifier
         let writing = runningSample ? nil : formatter.forApplication(front?.bundleIdentifier)
         let adapt = !runningSample && settings.cleanup != .verbatim
+        var save = runningSample || Destination.secureInput ? nil : history.recorder()
+        let final: DictationHistory.Recorder = { text, timestamp in
+            if !Destination.secureInput { save?(text, timestamp) }
+        }
         // Start buffering before cross-process queries. A slow editor must not
         // eat the first words, and an app switch must not retarget the hold.
-        coordinator.press(speech: speech, formatter: writing) { [weak self] in
+        coordinator.press(speech: speech, formatter: writing, saveFinal: final) { [weak self] in
             guard let originalPID, NSWorkspace.shared.frontmostApplication?.processIdentifier == originalPID
-            else { return (nil, "The active app changed.") }
+            else { save = nil; return (nil, "The active app changed.") }
             if originalPID == getpid(), let editor = self?.practice,
                let target = PracticeInsertion(editor, adaptToSentence: adapt) {
                 self?.panel.move(to: editor.window?.screen)
                 return (.practice(target), nil)
             }
             let destination = Destination.capture()
+            if destination.blocksHistory { save = nil }
             destination.target?.adaptToSentence = adapt
             destination.target?.anotherHold = { [weak self] in self?.coordinator.isHolding == true }
             self?.panel.move(to: destination.target?.screen)
@@ -414,8 +434,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         item.button?.toolTip = ready ? "Flow Local · Hold \(shortcut.label)" : "Flow Local · Set up dictation"
     }
 
-    @objc func showSettings() {
+    @objc func showSettings() { openSettings() }
+    @objc private func showHistory() { openSettings(page: .history) }
+
+    private func openSettings(page: SettingsPage? = nil) {
         refreshPermissions()
+        if let page { selectedPage = page }
         if preferences == nil {
             let content = NSHostingController(rootView: SettingsView(app: self))
             let window = NSWindow(contentViewController: content)
@@ -435,6 +459,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
 
     func windowWillClose(_ notification: Notification) {
+        if selectedPage == .history { selectedPage = .dictation }
         voice.cancel()
         corrections.stop()
         practice?.clear()
@@ -471,7 +496,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             if recent.inserted != recent.original {
                 _ = add("Copy Original Before Cleanup", #selector(copyOriginal))
             }
-            _ = add("Forget Last Dictation", #selector(forgetRecent))
+            _ = add("Dismiss Last Copy Options", #selector(forgetRecent))
         }
         if !coordinator.uninserted.isEmpty {
             menu.addItem(.separator())
@@ -485,6 +510,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             _ = add("Discard Unpasted Text…", #selector(discardResults))
         }
         menu.addItem(.separator())
+        let historyTitle = history.issue != nil ? "History Needs Attention…" :
+            (history.enabled ? "Dictation History…" : "Dictation History (Paused)…")
+        _ = add(historyTitle, #selector(showHistory))
         _ = add("Settings…", #selector(showSettings), key: ",")
         _ = add("Quit Flow Local", #selector(quit), key: "q")
     }
@@ -523,7 +551,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         if let recent { _ = copyText(recent.original) }
     }
 
-    private func copyText(_ text: String) -> Bool {
+    func copyText(_ text: String) -> Bool {
         guard !sleeping, !text.isEmpty else { return false }
         let pasteboard = NSPasteboard.general
         pasteboard.prepareForNewContents(with: .currentHostOnly)
@@ -539,7 +567,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     private func confirmDiscard() -> Bool {
         let alert = NSAlert()
         alert.messageText = "Discard unpasted dictation?"
-        alert.informativeText = "These words are only in memory. You can copy them from the menu bar before quitting."
+        alert.informativeText = "This removes the menu’s recovery copies. Saved entries in History are separate."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Discard").hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn
@@ -559,6 +587,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
 
     private func observeInterruptions() {
+        NotificationCenter.default.addObserver(self, selector: #selector(clockChanged),
+                                               name: .NSSystemClockDidChange, object: nil)
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(stopObservingEdits),
                               name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -577,6 +607,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
 
     @objc private func suspend() {
         sleeping = true
+        history.suspend()
         voice.cancel()
         corrections.stop()
         forgetRecent()
@@ -588,7 +619,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         panel.hide()
     }
 
-    @objc private func wake() { sleeping = false }
+    @objc private func wake() { sleeping = false; history.wake() }
+    @objc private func clockChanged() { history.refresh() }
     @objc private func stopObservingEdits() { corrections.stop() }
 }
 

@@ -1,12 +1,13 @@
 import SwiftUI
 
 enum SettingsPage: String, CaseIterable {
-    case dictation = "Dictation", style = "Writing style", words = "Dictionary"
+    case dictation = "Dictation", history = "History", style = "Writing style", words = "Dictionary"
     case snippets = "Snippets", voice = "My Voice", audio = "Audio & access"
 
     var symbol: String {
         switch self {
         case .dictation: "waveform"
+        case .history: "clock.arrow.circlepath"
         case .style: "textformat"
         case .words: "character.book.closed"
         case .snippets: "text.quote"
@@ -27,11 +28,12 @@ extension Color {
 
 struct SettingsView: View {
     @ObservedObject var app: AppController
-    @State private var page: SettingsPage
+    private let initialPage: SettingsPage
+    private var page: SettingsPage { app.selectedPage ?? initialPage }
 
     init(app: AppController, initialPage: SettingsPage? = nil) {
         self.app = app
-        _page = State(initialValue: initialPage ?? (app.mic == .authorized ? .dictation : .audio))
+        self.initialPage = initialPage ?? (app.mic == .authorized ? .dictation : .audio)
     }
 
     var body: some View {
@@ -53,6 +55,7 @@ struct SettingsView: View {
                 .padding(.bottom, 20)
                 switch page {
                 case .dictation: home
+                case .history: HistoryPage(app: app, history: app.history)
                 case .style: StylePage(app: app)
                 case .words: VocabularyPage(app: app, kind: .word)
                 case .snippets: VocabularyPage(app: app, kind: .snippet)
@@ -92,7 +95,7 @@ struct SettingsView: View {
             ForEach(SettingsPage.allCases, id: \.self) { destination in
                 if destination == .voice { Divider().padding(.horizontal, 9).padding(.vertical, 8) }
                 Button {
-                    page = destination
+                    app.selectedPage = destination
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: destination.symbol)
@@ -175,8 +178,8 @@ struct SettingsView: View {
                     Image(systemName: "info.circle").foregroundStyle(Color.flowAccent)
                     Text(setupInformation).font(.callout).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    if app.voice.ready { Button("Audio & access") { page = .audio } }
-                    else { Button("My Voice") { page = .voice } }
+                    if app.voice.ready { Button("Audio & access") { app.selectedPage = .audio } }
+                    else { Button("My Voice") { app.selectedPage = .voice } }
                 }.frame(minHeight: 32)
             }
             VStack(alignment: .leading, spacing: 8) {

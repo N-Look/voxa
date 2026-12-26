@@ -163,7 +163,17 @@ final class PracticeTests: XCTestCase {
             throw XCTSkip("Set FLOW_LAYOUT_TEST=1 to render local settings pages")
         }
         _ = NSApplication.shared
-        let app = AppController(voice: VoiceSetup(available: true, configured: false))
+        let history = try testHistory()
+        let now = Date()
+        let noon = Calendar.current.startOfDay(for: now).addingTimeInterval(12 * 3600)
+        for (seconds, text) in [(0.0, "I don't know if we can make it to the station by six."),
+                                (135.0, "Let's move the meeting to Thursday. I'll send a new invitation when I get back."),
+                                (320.0, "Could you send me the notes from yesterday’s design review? I’d like to check the mobile layout and the new keyboard shortcuts before we share the next build with the rest of the team."),
+                                (86400.0, "Pick up the keys on the way home.")].reversed() {
+            history.recorder()?(text, min(now, noon).addingTimeInterval(-seconds))
+        }
+        await history.flush()
+        let app = AppController(voice: VoiceSetup(available: true, configured: false), history: history)
         let originalIcon = NSApp.applicationIconImage
         if let icon = NSImage(contentsOfFile: "build/AppIcon.icns") { NSApp.applicationIconImage = icon }
         defer { NSApp.applicationIconImage = originalIcon }

@@ -3,6 +3,35 @@ import XCTest
 
 final class HoldCoordinatorTests: XCTestCase {
     @MainActor
+    func testHistoryReceivesOnlyCompletedTextOncePerHoldIncludingCopyOnly() async throws {
+        let rig = HoldFixture()
+        let history = try testHistory()
+        let before = Date()
+        rig.field.result = .posted
+        for index in 0...6 {
+            let speech = ControlledSpeech()
+            rig.holds.press(speech: speech, target: index == 1 ? nil : FakeTarget(rig.field),
+                            formatter: index == 2 ? nil : DictationFormatter(DictationSettings()),
+                            saveFinal: index == 6 ? nil : history.recorder())
+            try await waitFor { rig.events.last == .listening }
+            speech.emit("Unfinished preview")
+            switch index {
+            case 3: rig.holds.cancelCurrent()
+            case 4: rig.holds.interrupt()
+            default:
+                try await rig.release(speech)
+                let responses = ["Um, please review Tuesday, actually no, Thursday.", "Copy only.",
+                                 "Flow Local test", "", "", "Remove this. Scratch that.", "Private."]
+                try await speech.finish(responses[index])
+            }
+            try await waitFor { !rig.holds.busy }
+        }
+        await history.flush()
+        XCTAssertEqual(history.entries.map(\.text), ["Copy only.", "Please review Thursday."])
+        XCTAssertTrue(history.entries.allSatisfy { $0.time >= before && $0.time <= Date() })
+    }
+
+    @MainActor
     func testOnlyConfirmedOrdinaryDictationsOfferEditTracking() async throws {
         let rig = HoldFixture()
         var offers: [String] = []
@@ -79,18 +108,18 @@ final class HoldCoordinatorTests: XCTestCase {
         let rig = HoldFixture()
         let speech = ControlledSpeech()
         let cancelled = ControlledSpeech()
-        rig.holds.press(speech: cancelled) {
+        rig.holds.press(speech: cancelled, capture: {
             XCTFail("Cancelled startup read an editor")
             return (nil, nil)
-        }
+        })
         rig.holds.release()
         var queries = 0
-        rig.holds.press(speech: speech) {
+        rig.holds.press(speech: speech, capture: {
             queries += 1
             XCTAssertEqual(speech.startCount, 1)
             speech.emit("opening words")
             return (FakeTarget(rig.field), nil)
-        }
+        })
         try await waitFor { rig.events.last == .listening }
         XCTAssertEqual(queries, 1)
         try await rig.release(speech)

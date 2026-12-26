@@ -48,6 +48,8 @@ final class HoldCoordinator<Target: InsertionTarget> {
         var text = ""
         var failure: String?
         var original: String?
+        var released: Date?
+        var saveFinal: ((String, Date) -> Void)?
         let formatter: DictationFormatter?
         let speech: any SpeechSession
         var target: Target?
@@ -74,9 +76,11 @@ final class HoldCoordinator<Target: InsertionTarget> {
 
     func press(speech: any SpeechSession, target: Target? = nil, unavailableReason: String? = nil,
                formatter: DictationFormatter? = nil,
+               saveFinal: ((String, Date) -> Void)? = nil,
                capture: (() -> (Target?, String?))? = nil) {
         guard active == nil else { return }
         let take = Take(speech, target, unavailableReason, formatter)
+        take.saveFinal = saveFinal
         queue.append(take)
         active = take
         onEvent(.preparing)
@@ -121,6 +125,7 @@ final class HoldCoordinator<Target: InsertionTarget> {
             return
         }
         take.phase = .finishing
+        take.released = Date()
         onEvent(.finishing)
         Task { [weak self, weak take] in
             guard let self, let take, take.phase == .finishing else { return }
@@ -195,7 +200,9 @@ final class HoldCoordinator<Target: InsertionTarget> {
             let text = take.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if let original = take.original, take.failure == nil {
                 onProcessed(original, text)
+                if !text.isEmpty, let time = take.released { take.saveFinal?(text, time) }
                 take.original = nil
+                take.saveFinal = nil
             }
             if !text.isEmpty, take.failure == nil, let target = take.target {
                 insertion = Task { [weak self] in

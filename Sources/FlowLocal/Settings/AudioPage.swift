@@ -69,11 +69,11 @@ struct AudioPage: View {
                         }
                     }.flowGroup()
                 }
-                SettingRow("Keep last dictation for one minute",
-                           detail: "Copy the original or cleaned text from the menu. Memory only, cleared on lock or quit. Failed takes stay available for manual copy.") {
-                    Toggle("Keep last dictation", isOn: $app.settings.recoverLast).flowSwitch()
+                SettingRow("Quick copy for one minute",
+                           detail: "Copy original or cleaned text from the menu. These temporary copies clear on lock or quit. Manage the 7-day log in History.") {
+                    Toggle("Quick copy", isOn: $app.settings.recoverLast).flowSwitch()
                 }.flowGroup()
-                Text("Audio is processed on this Mac. Flow Local saves preferences, dictionary entries, snippets and an optional encrypted voice profile. It has no recording library or cloud account.")
+                Text("Audio stays on this Mac. Flow Local saves preferences, dictionary entries and snippets. History and My Voice are encrypted separately. No recordings are saved.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(.horizontal, 1)
         }
