@@ -11,6 +11,43 @@ private final class TestEditorWindow: NSWindow {
 
 final class PracticeTests: XCTestCase {
     @MainActor
+    func testTwoRealPracticeEditsTeachExactlyOneSpelling() async throws {
+        _ = NSApplication.shared
+        let window = TestEditorWindow(contentRect: NSRect(x: 0, y: 0, width: 450, height: 200),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+        let view = PracticeTextView(frame: window.contentView!.bounds)
+        window.contentView = view
+        XCTAssertTrue(window.makeFirstResponder(view))
+        var settings = DictationSettings()
+        let observer = CorrectionObserver(interval: .milliseconds(10), settle: .milliseconds(40))
+        var observations = 0
+        view.string = "🌎 Context."
+        for take in 1...2 {
+            view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
+            let target = try XCTUnwrap(PracticeInsertion(view))
+            guard case .inserted = target.insert("Call Jon.") else { return XCTFail("Insert failed") }
+            let probe = try XCTUnwrap(target.correctionProbe)
+            XCTAssertEqual(probe.span.original, " Call Jon.")
+            observer.watch(probe) { change in
+                observations += 1
+                settings.observe(change)
+            }
+            try await Task.sleep(for: .milliseconds(35))
+            let wrong = (view.string as NSString).range(of: "Jon", options: .backwards)
+            view.insertText("John", replacementRange: wrong)
+            let deadline = ContinuousClock.now + .seconds(1)
+            while observations < take, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(observations, take)
+            XCTAssertEqual(settings.rules.count, take - 1)
+        }
+        XCTAssertEqual(DictationFormatter(settings).format("Call Jon."), "Call John.")
+        XCTAssertEqual(view.string, "🌎 Context. Call John. Call John.")
+        view.clear()
+    }
+
+    @MainActor
     func testHoldPreviewReleaseEditAndResumeWithLocalSpeech() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["FLOW_PARAKEET_TEST"] == "1")
         _ = NSApplication.shared

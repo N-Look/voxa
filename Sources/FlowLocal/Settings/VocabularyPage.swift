@@ -26,8 +26,14 @@ struct VocabularyPage: View {
                     .foregroundStyle(.secondary)
             }
             if words {
-                SettingRow("Developer vocabulary", detail: "Use spellings like GitHub, SwiftUI, Codex and Wispr Flow.") {
-                    Toggle("Developer vocabulary", isOn: $app.settings.developerVocabulary).flowSwitch()
+                VStack(spacing: 0) {
+                    SettingRow("Learn from corrections", detail: "Fix a spelling twice to save it. For 15 seconds, Flow checks only the text it just inserted in supported fields.") {
+                        Toggle("Learn from corrections", isOn: $app.settings.learnsCorrections).flowSwitch()
+                    }
+                    Divider()
+                    SettingRow("Developer vocabulary", detail: "Use spellings like GitHub, SwiftUI, Codex and Wispr Flow.") {
+                        Toggle("Developer vocabulary", isOn: $app.settings.developerVocabulary).flowSwitch()
+                    }
                 }.flowGroup()
             }
             HStack {
@@ -56,6 +62,9 @@ struct VocabularyPage: View {
                                 Image(systemName: "arrow.right").font(.caption).foregroundStyle(.secondary)
                                 Text(rule.written).fontWeight(.medium).lineLimit(2).truncationMode(.tail)
                                 Spacer()
+                                if rule.learned == true {
+                                    Text("Learned").font(.caption.weight(.medium)).foregroundStyle(Color.flowAccent)
+                                }
                                 Button { editing = rule } label: { Image(systemName: "pencil") }
                                     .buttonStyle(.borderless).accessibilityLabel("Edit " + rule.spoken)
                                 Button { removing = rule } label: { Image(systemName: "trash") }
@@ -110,6 +119,7 @@ private struct RuleEditor: View {
     private var adding: Bool { !settings.rules.contains { $0.id == rule.id } }
     private var normalized: SpokenRule {
         var clean = rule
+        clean.learned = nil
         clean.spoken = clean.spoken.trimmingCharacters(in: .whitespacesAndNewlines)
         clean.written = clean.written.trimmingCharacters(in: .whitespacesAndNewlines)
         if isWord && clean.spoken.isEmpty { clean.spoken = clean.written }

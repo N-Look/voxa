@@ -68,6 +68,7 @@ final class HoldCoordinator<Target: InsertionTarget> {
     private(set) var uninserted: [UninsertedText] = []
     var onEvent: (HoldEvent) -> Void = { _ in }
     var onProcessed: (String, String) -> Void = { _, _ in }
+    var onConfirmed: (Target, String) -> Void = { _, _ in }
     var busy: Bool { !queue.isEmpty }
     var isHolding: Bool { active != nil }
 
@@ -230,6 +231,10 @@ final class HoldCoordinator<Target: InsertionTarget> {
         case .inserted, .posted:
             // A cancellation during cleanup cannot undo a paste that was already posted.
             for pending in queue { pending.target?.rebase(after: target) }
+            if case .inserted = result, queue.isEmpty, take.failure == nil,
+               take.formatter?.canObserve(text) == true, !Task.isCancelled {
+                onConfirmed(target, text)
+            }
         case .unverified:
             uninserted.append(UninsertedText(text: text, uncertain: true))
             nextNotice = "Check the field before copying from the menu bar."

@@ -11,6 +11,8 @@ struct DictationFormatter {
         vocabulary = Vocabulary(settings)
     }
 
+    func canObserve(_ text: String) -> Bool { settings.canObserve(text) }
+
     /// Snapshot the style at key down, without recompiling the vocabulary or
     /// reading any document content. It never changes during this hold.
     func forApplication(_ bundleID: String?) -> Self {

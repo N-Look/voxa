@@ -32,6 +32,8 @@ struct DictationSettings: Equatable, Codable {
     var numberedLists = true
     var recoverLast = true
     var rules: [SpokenRule] = []
+    var learnCorrections: Bool?
+    var pendingCorrections: [CorrectionEvidence]?
 
     private static let key = "dictation.v1"
 
@@ -69,6 +71,7 @@ struct SpokenRule: Equatable, Codable, Identifiable {
     var kind: Kind
     var spoken: String
     var written: String
+    var learned: Bool?
 
     var key: String { Self.key(spoken) }
 

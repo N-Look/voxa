@@ -15,6 +15,13 @@ enum EditorTarget: InsertionTarget {
         }
     }
 
+    var correctionProbe: CorrectionProbe? {
+        switch self {
+        case .external(let destination): destination.correctionProbe
+        case .practice(let field): field.correctionProbe
+        }
+    }
+
     func rebase(after previous: EditorTarget) {
         switch (self, previous) {
         case let (.external(target), .external(old)): target.rebase(after: old)
@@ -29,6 +36,7 @@ final class PracticeInsertion {
     private weak var view: PracticeTextView?
     private var point: InsertionPoint
     private var inserted: InsertionPoint?
+    private var replacement: String?
     private let adaptToSentence: Bool
 
     init?(_ editor: PracticeTextView, adaptToSentence: Bool = true) {
@@ -53,7 +61,19 @@ final class PracticeInsertion {
         view.insertTake(replacement, range: point.range)
         guard let actual = view.point, actual == point.afterInserting(replacement) else { return .unverified }
         inserted = actual
+        self.replacement = replacement
         return .inserted
+    }
+
+    var correctionProbe: CorrectionProbe? {
+        guard let inserted, let replacement,
+              let span = CorrectionSpan(text: replacement, end: inserted) else { return nil }
+        return CorrectionProbe(span: span) { [weak view] in
+            guard let view, view.window?.isKeyWindow == true, view.window?.firstResponder === view,
+                  !view.hasMarkedText(), view.selectedRanges.count == 1,
+                  let current = view.point, let range = span.range(at: current) else { return nil }
+            return (view.string as NSString).substring(with: range)
+        }
     }
 
     func rebase(after previous: PracticeInsertion) {

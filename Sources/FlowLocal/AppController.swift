@@ -20,6 +20,7 @@ enum FlowLocalMain {
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, ObservableObject {
     private let coordinator = HoldCoordinator<EditorTarget>()
+    private let corrections = CorrectionObserver()
     weak var practice: PracticeTextView?
     private let key = HoldShortcut()
     private let toggleKey = HoldShortcut()
@@ -40,6 +41,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         didSet {
             settings.save()
             formatter = DictationFormatter(settings)
+            if !settings.canLearn { corrections.stop() }
             if !settings.recoverLast { forgetRecent() }
         }
     }
@@ -92,6 +94,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         chordEscape.onPress = escape.onPress
         coordinator.onEvent = { [weak self] event in self?.render(event) }
         coordinator.onProcessed = { [weak self] in self?.remember(original: $0, inserted: $1) }
+        coordinator.onConfirmed = { [weak self] target, text in
+            guard let self, !self.sleeping, self.settings.canObserve(text),
+                  let probe = target.correctionProbe else { return }
+            self.corrections.watch(probe) { [weak self] change in
+                guard let self, !self.sleeping, self.settings.canLearn else { return }
+                if self.settings.observe(change) != nil { self.showNotice("Saved a spelling in Dictionary.") }
+            }
+        }
         chooseShortcut(shortcut)
         if UserDefaults.standard.bool(forKey: "handsFree") { allowHandsFree(true) }
         observeInterruptions()
@@ -113,6 +123,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         escape.close()
         chordEscape.close()
         sleeping = true
+        corrections.stop()
         forgetRecent()
         coordinator.interrupt()
         LocalPaste.restoreIfNeeded()
@@ -235,6 +246,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
 
     private func pressed(handsFree: Bool = false) {
         guard !sleeping, !coordinator.isHolding else { return }
+        corrections.stop(accept: true)
         refreshPermissions()
         let speech: any SpeechSession
         if testNextHold {
@@ -397,6 +409,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
 
     func windowWillClose(_ notification: Notification) {
+        corrections.stop()
         practice?.clear()
     }
 
@@ -516,6 +529,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
 
     private func observeInterruptions() {
         let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(stopObservingEdits),
+                              name: NSWorkspace.didActivateApplicationNotification, object: nil)
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
                      NSWorkspace.sessionDidResignActiveNotification] {
             workspace.addObserver(self, selector: #selector(suspend), name: name, object: nil)
@@ -531,6 +546,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
 
     @objc private func suspend() {
         sleeping = true
+        corrections.stop()
         forgetRecent()
         disarmTest()
         dismiss?.cancel()
@@ -541,6 +557,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
 
     @objc private func wake() { sleeping = false }
+    @objc private func stopObservingEdits() { corrections.stop() }
 }
 
 /// Exercise the same press, release and target checks without opening the mic.

@@ -22,6 +22,7 @@ final class Destination {
     private var attempted = false
     private var inserted: InsertionPoint?
     private var insertedRange: NSRange?
+    private var replacement: String?
     var anotherHold: () -> Bool = { false }
     var adaptToSentence = false
 
@@ -148,7 +149,7 @@ final class Destination {
         attempted = true
         guard isCurrent() else { return .refused }
 
-        // Read only adjacent characters, never a field's value or a selection's text.
+        // Spacing uses only adjacent characters.
         let left = selection.flatMap { field.character(at: $0.location - 1, length: point?.documentLength) }
         let right = selection.flatMap { field.character(at: NSMaxRange($0), length: point?.documentLength) }
         let before = adaptToSentence && left == " " ? selection.flatMap {
@@ -165,6 +166,7 @@ final class Destination {
                       end == nil || result.point == end else { return false }
                 self.inserted = result.point
                 self.insertedRange = expectedRange
+                self.replacement = replacement
                 return true
             }
         }
@@ -188,9 +190,60 @@ final class Destination {
             }
             inserted = end
             insertedRange = end.range
+            self.replacement = replacement
             return .inserted
         }
         return .unverified
+    }
+
+    var correctionProbe: CorrectionProbe? {
+        guard let inserted, let replacement, let span = CorrectionSpan(text: replacement, end: inserted)
+        else { return nil }
+        let reader = FieldReader(pid: pid, window: window, field: field, span: span)
+        return CorrectionProbe(span: span) { [pid] in
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  !IsSecureEventInputEnabled(), Self.isTrusted else { return nil }
+            // A slow editor must never block the next key press or release.
+            let work = Task.detached(priority: .utility) { reader.snapshot() }
+            let value = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  !IsSecureEventInputEnabled(), !Task.isCancelled else { return nil }
+            return value
+        }
+    }
+}
+
+/// A read-only identity snapshot. All AX calls for an observation run serially
+/// off the main actor. No paste or full-document fallback for opaque editors.
+private struct FieldReader: @unchecked Sendable {
+    let pid: pid_t
+    let window: AXUIElement
+    let field: AXUIElement
+    let span: CorrectionSpan
+
+    func snapshot() -> String? {
+        guard !Task.isCancelled else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.08)
+        guard let focused = app.element(kAXFocusedUIElementAttribute), CFEqual(focused, field),
+              let host = app.element(kAXFocusedWindowAttribute), CFEqual(host, window) else { return nil }
+        AXUIElementSetMessagingTimeout(focused, 0.08)
+        do {
+            guard let role = try focused.attribute(kAXRoleAttribute) as? String,
+                  [kAXTextFieldRole, kAXTextAreaRole].contains(role),
+                  try Destination.accepts(role: role, subrole: focused.attribute(kAXSubroleAttribute),
+                                          enabled: focused.attribute(kAXEnabledAttribute)),
+                  !focused.hasMultipleSelections, let selection = focused.selectedRange,
+                  let point = focused.point(for: selection), let range = span.range(at: point),
+                  !Task.isCancelled, !IsSecureEventInputEnabled() else { return nil }
+            var bounds = CFRange(location: range.location, length: range.length)
+            var value: CFTypeRef?
+            guard let parameter = AXValueCreate(.cfRange, &bounds),
+                  AXUIElementCopyParameterizedAttributeValue(focused, kAXStringForRangeParameterizedAttribute as CFString,
+                                                            parameter, &value) == .success,
+                  let text = value as? String, text.utf16.count == range.length else { return nil }
+            return text
+        } catch { return nil }
     }
 }
 

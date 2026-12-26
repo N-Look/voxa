@@ -3,6 +3,28 @@ import XCTest
 
 final class HoldCoordinatorTests: XCTestCase {
     @MainActor
+    func testOnlyConfirmedOrdinaryDictationsOfferEditTracking() async throws {
+        let rig = HoldFixture()
+        var offers: [String] = []
+        rig.holds.onConfirmed = { _, words in offers.append(words) }
+        var settings = DictationSettings()
+        settings.rules = [.init(kind: .snippet, spoken: "sign off", written: "Thank you, Jon")]
+        for (i, result) in [InsertionResult.posted, .unverified, .refused, .inserted, .inserted,
+                            .inserted, .inserted].enumerated() {
+            rig.field.result = result
+            if i == 6 { settings.cleanup = .verbatim }
+            let speech = ControlledSpeech()
+            rig.holds.press(speech: speech, target: FakeTarget(rig.field),
+                            formatter: i == 3 ? nil : DictationFormatter(settings))
+            try await waitFor { rig.events.last == .listening }
+            try await rig.release(speech)
+            try await speech.finish(i == 4 ? "Sign off." : "Take \(i)")
+            try await waitFor { !rig.holds.busy }
+        }
+        XCTAssertEqual(offers, ["Take 5"])
+    }
+
+    @MainActor
     func testRawPreviewIsOnlyCleanedOnceOnRelease() async throws {
         let rig = HoldFixture()
         var originals: [String] = []
