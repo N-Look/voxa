@@ -34,6 +34,8 @@ enum SpeechFailure: LocalizedError {
 /// serialized on the main actor. The analyzer consumes the audio independently.
 @MainActor
 final class LocalSpeech {
+    enum MicrophoneEvent { case opened, stopped, cancelled }
+    var onMicrophone: ((MicrophoneEvent) -> Void)?
     private static let english = Locale(identifier: "en_CA")
     private enum Phase { case idle, listening, finishing, closed }
 
@@ -117,6 +119,7 @@ final class LocalSpeech {
                 self?.fail(SpeechFailure.audio)
             }
             beginRecognition(source: format)
+            onMicrophone?(.opened)
         } catch {
             cancel()
             throw error
@@ -257,6 +260,8 @@ final class LocalSpeech {
         guard phase == .listening else { throw CancellationError() }
         phase = .finishing
         capture.stop()
+        onMicrophone?(.stopped)
+        onMicrophone = nil
         // A key tap can end before the first audio callback. The analyzer
         // cannot finalize a stream with no sample times, so close it now.
         guard feed.hasAudio else {
@@ -308,8 +313,11 @@ final class LocalSpeech {
 
     private func close(with result: Result<String, Error>) {
         guard phase != .closed else { return }
+        let wasListening = phase == .listening
         phase = .closed
         capture.stop()
+        if wasListening { onMicrophone?(.cancelled) }
+        onMicrophone = nil
         deadline?.cancel()
         preparation?.cancel()
         preparation = nil
