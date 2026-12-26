@@ -1,5 +1,11 @@
 # Speech and reliability checks
 
+## Voxa 0.5.3
+
+Held and hands-free previews both measure 100 × 38 points. The hands-free waveform sits between two 34-point click targets. Offscreen checks verified that both targets move with the Dock, leave the editor focused and disappear on release. The final words stay in place without a finishing label. A simulated double click on × during an earlier queued paste discarded only the live take. The earlier text pasted once and the cancelled take produced no history entry or recovery copy.
+
+With IP networking blocked, 112 optimized tests passed and nine optional tests were skipped. The existing Core ML shape diagnostic appeared. The tests used synthetic audio without opening the microphone. Both bundled model manifests verified and the signing requirement matched 0.5.2. After the switch, one copy of 0.5.3 was running with the idle control visible and Fn selected.
+
 ## Voxa 0.5.2
 
 All six preview tests passed. In both modes, offscreen rendering showed blue bars before the first sound and the same low bars after a pause. Simulated speech raised the bars. VoiceOver retained the recording state without an on-screen label. The idle, hover and checkmark images matched 0.5.1 byte for byte.
