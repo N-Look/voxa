@@ -50,7 +50,8 @@ struct SpellingCorrection: Equatable {
                 .filter(\.isLetter)
         }
         let lhs = fold(old), rhs = fold(new)
-        guard lhs.count >= 2, rhs.count >= 2, old != new else { return nil }
+        guard lhs.count >= 2, rhs.count >= 2, old != new,
+              !DictationTerms.changesMeaning(lhs, rhs) else { return nil }
         // Joining/splitting a name is fine. Don't turn a rewrite, deletion,
         // or a change of plans into a permanent substitution.
         let longest = max(lhs.count, rhs.count)

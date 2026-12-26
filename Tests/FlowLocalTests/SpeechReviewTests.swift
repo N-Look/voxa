@@ -34,6 +34,7 @@ final class SpeechReviewTests: XCTestCase {
         XCTAssertFalse(SpeechReview.isClose(["i","do","know"], ["i","dont","know"]))
         XCTAssertFalse(SpeechReview.isClose(["at","32"], ["at","23"]))
         XCTAssertFalse(SpeechReview.isClose(["at","two"], ["at","three"]))
+        XCTAssertFalse(SpeechReview.isClose(["count","twentyone"], ["count","twentytwo"]))
         XCTAssertFalse(SpeechReview.isClose(["right"], ["left"]))
     }
 

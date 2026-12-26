@@ -61,15 +61,7 @@ enum SpeechReview {
         }
     }
 
-    private static let protected: Set<String> = [
-        "no", "not", "never", "none", "nothing", "cannot", "cant", "dont", "doesnt", "didnt",
-        "isnt", "arent", "wasnt", "werent", "wont", "wouldnt", "shouldnt", "couldnt", "mustnt",
-        "havent", "hasnt", "hadnt", "neither", "nor", "without", "dunno",
-        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-        "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
-        "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
-        "eighty", "ninety", "hundred", "thousand", "million", "billion", "trillion"
-    ]
+    private static let protected = DictationTerms.negations.union(DictationTerms.numbers)
 
     static func isClose(_ a: [String], _ b: [String]) -> Bool {
         let limit = max(1, a.count / 4)

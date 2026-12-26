@@ -54,6 +54,19 @@ final class CorrectionLearningTests: XCTestCase {
         XCTAssertTrue(settings.rules.isEmpty)
     }
 
+    func testChangingPlansOrNegationNeverCreatesAnAutomaticSpelling() {
+        for (old, new) in [("can", "can't"), ("shouldn’t", "should"), ("with", "without"),
+                           ("Tuesday", "Thursday"), ("June", "July"), ("thirteen", "thirty"),
+                           ("fifteen", "fifty"), ("Sunday", "Monday"), ("yes", "no"),
+                           ("twenty-one", "twenty-two"), ("AM", "PM")] {
+            XCTAssertNil(SpellingCorrection.detect(original: "Let's use \(old).", edited: "Let's use \(new)."),
+                         "\(old) and \(new) carry different meanings")
+        }
+        for (old, new) in [("cant", "can't"), ("june", "June"), ("grey", "gray")] {
+            XCTAssertNotNil(SpellingCorrection.detect(original: old, edited: new))
+        }
+    }
+
     func testIgnoreManualEntriesSnippetsAndExpiredEvidence() {
         var settings = DictationSettings()
         settings.rules = [.init(kind: .snippet, spoken: "my intro", written: "Hello there!"),

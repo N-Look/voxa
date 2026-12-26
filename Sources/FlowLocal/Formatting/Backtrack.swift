@@ -9,16 +9,7 @@ enum Backtrack {
     private static let token = try! NSRegularExpression(
         pattern: #"[\p{L}\p{M}\p{N}]+(?:['’:\-][\p{L}\p{M}\p{N}]+)*"#)
     private static let trim = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",.?!;:–—-…"))
-    private static let groups: [Set<String>] = [
-        ["monday","tuesday","wednesday","thursday","friday","saturday","sunday","today","tomorrow","yesterday"],
-        ["january","february","march","april","may","june","july","august","september","october","november","december"],
-        ["morning","afternoon","evening","night","noon","midnight","tonight"],
-        ["red","blue","green","yellow","orange","purple","pink","grey","gray","black","white","brown"],
-        ["left","right","up","down","north","south","east","west"],
-        ["zero","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve",
-         "thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen","twenty","thirty",
-         "forty","fifty","sixty","seventy","eighty","ninety","hundred","thousand","million","billion"]
-    ]
+    private static let groups = DictationTerms.groups
     private static let restarts: Set<String> = [
         "i","i'm","i'd","i'll","i've","we","we're","we'll","we'd","you","you'll","it's","it",
         "can","could","would","please","let's","let","don't","do","there","that","send","change",
