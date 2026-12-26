@@ -105,23 +105,14 @@ struct HistoryPage: View {
 
     private func row(_ entry: DictationEntry) -> some View {
         let time = entry.time.formatted(date: .omitted, time: .shortened)
-        let long = entry.text.utf8.count > 150 || entry.text.contains(where: \.isNewline)
-        let open = expanded.contains(entry.id)
         return HStack(alignment: .top, spacing: 12) {
             Text(time).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 .frame(width: 73, alignment: .leading).lineLimit(1).minimumScaleFactor(0.85)
                 .padding(.top, 1)
                 .help(entry.time.formatted(date: .long, time: .standard))
-            VStack(alignment: .leading, spacing: 6) {
-                Text(verbatim: entry.text)
-                    .font(.system(size: 14)).lineSpacing(2).lineLimit(long && !open ? 3 : nil)
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                if long {
-                    Button(open ? "Show less" : "Show more") {
-                        if open { expanded.remove(entry.id) } else { expanded.insert(entry.id) }
-                    }.buttonStyle(.link).font(.callout)
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
+            HistoryText(text: entry.text, open: Binding(
+                get: { expanded.contains(entry.id) },
+                set: { if $0 { expanded.insert(entry.id) } else { expanded.remove(entry.id) } }))
             Button { _ = app.copyText(entry.text) } label: { Image(systemName: "doc.on.doc") }
                 .foregroundStyle(Color.flowAccent).help("Copy dictation")
                 .accessibilityLabel("Copy dictation from " + time)
@@ -148,5 +139,34 @@ struct HistoryPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// Shows up to three lines, with a link to the rest only when some of it is cut off.
+struct HistoryText: View {
+    let text: String
+    @Binding var open: Bool
+    @State private var shortHeight: CGFloat = 0
+    @State private var fullHeight: CGFloat = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            words.lineLimit(open ? nil : 3).textSelection(.enabled)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if !open { shortHeight = $0 } }
+                .background(alignment: .top) {
+                    words.hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                }
+            if open || fullHeight > shortHeight + 1 {
+                Button(open ? "Show less" : "Show more") { open.toggle() }
+                    .buttonStyle(.link).font(.callout)
+            }
+        }
+    }
+
+    private var words: some View {
+        Text(verbatim: text).font(.system(size: 14)).lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

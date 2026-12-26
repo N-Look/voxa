@@ -1,4 +1,6 @@
+import AppKit
 import CryptoKit
+import SwiftUI
 import XCTest
 @testable import FlowLocal
 
@@ -163,5 +165,46 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(days.last?.entries.first?.text, "Meet at the cafe")
         XCTAssertEqual(DictationEntry.days(entries, matching: "", calendar: calendar).map(\.entries.count), [1, 2])
         XCTAssertTrue(DictationEntry.days(entries, matching: "not here", calendar: calendar).isEmpty)
+    }
+
+    @MainActor
+    func testLongEntryLinkAppearsOnlyWhenTextIsCutOff() {
+        _ = NSApplication.shared
+        let width: CGFloat = 400
+        func height<Content: View>(_ view: Content, then next: Content...) -> CGFloat {
+            let host = NSHostingView(rootView: view.frame(width: width))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 600),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            for view in next {
+                host.rootView = view.frame(width: width)
+                host.layoutSubtreeIfNeeded()
+            }
+            return host.fittingSize.height
+        }
+        func lines(_ count: Int) -> String { (1...count).map { "\($0). Item" }.joined(separator: "\n") }
+        func plain(_ count: Int) -> CGFloat {
+            height(Text(verbatim: lines(count)).font(.system(size: 14)).lineSpacing(2))
+        }
+        func entry(_ text: String, open: Bool = false) -> CGFloat {
+            height(HistoryText(text: text, open: .constant(open)))
+        }
+        // Over 150 characters, but it still wraps to three lines.
+        let wrapped = String(repeating: "Fill it in. ", count: 15) + "Done."
+        XCTAssertGreaterThan(wrapped.count, 150)
+        for count in 1...3 { XCTAssertEqual(entry(lines(count)), plain(count), accuracy: 1) }
+        XCTAssertEqual(entry(wrapped), plain(3), accuracy: 1)
+
+        let link = entry(lines(4)) - plain(3)
+        XCTAssertGreaterThan(link, 10)
+        XCTAssertEqual(entry(lines(9)), plain(3) + link, accuracy: 1)
+        XCTAssertEqual(entry(String(repeating: wrapped, count: 3)), plain(3) + link, accuracy: 1)
+        XCTAssertEqual(entry(lines(9), open: true), plain(9) + link, accuracy: 1)
+        let closed = HistoryText(text: lines(9), open: .constant(false))
+        let opened = HistoryText(text: lines(9), open: .constant(true))
+        XCTAssertEqual(height(closed, then: opened), plain(9) + link, accuracy: 1)
+        XCTAssertEqual(height(closed, then: opened, closed), plain(3) + link, accuracy: 1)
     }
 }
