@@ -23,7 +23,7 @@ enum Shortcut: String, CaseIterable, Identifiable {
         case .controlOptionSpace: "Control + Option + Space"
         case .controlShiftD: "Control + Shift + D"
         case .controlOptionD: "Control + Option + D"
-        case .fn: "If Globe opens emoji or changes language, set “Press 🌐 key to” to “Do Nothing” in Keyboard settings."
+        case .fn: "Set “Press 🌐 key to” to “Do Nothing” to avoid emoji."
         case .f5, .f6: "Use fn too if your keyboard shows media controls."
         case .f13: "For keyboards with a dedicated F13 key."
         }
@@ -92,7 +92,7 @@ final class HoldShortcut {
             let listener = FunctionKey()
             listener.onChange = { [weak self] in self?.handle(down: $0) }
             listener.onLoss = { [weak self] in
-                guard let self, self.held else { return }
+                guard let self else { return }
                 self.reset()
                 self.onLoss()
             }

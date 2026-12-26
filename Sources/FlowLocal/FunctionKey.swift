@@ -11,9 +11,7 @@ final class FunctionKey {
     private var source: CFRunLoopSource?
     private var keyboard: IOHIDManager?
     private var device: IOHIDDevice?
-    private var pending: Task<Void, Never>?
     private var down = false
-    private var active = false
     var onChange: (Bool) -> Void = { _ in }
     var onLoss: () -> Void = {}
 
@@ -86,37 +84,23 @@ final class FunctionKey {
         keyboard = manager
     }
 
-    /// Debounce quick Globe taps and combine duplicate flags/HID transitions.
-    /// Release immediately, even if only one of the sources sees the key-up.
+    /// Combine duplicate flags/HID transitions. Forward even brief taps so
+    /// DictationGesture can distinguish a double-tap from a hold.
     func receive(_ pressed: Bool) {
         guard down != pressed else { return }
         down = pressed
-        if pressed {
-            pending = Task { [weak self] in
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                guard let self, self.down else { return }
-                self.active = true
-                self.onChange(true)
-            }
-        } else {
-            let wasActive = active
-            reset()
-            if wasActive { onChange(false) }
-        }
+        if !pressed { device = nil }
+        onChange(pressed)
     }
 
     func reset() {
-        pending?.cancel()
-        pending = nil
         down = false
-        active = false
         device = nil
     }
 
     func interrupt() {
-        let wasActive = active
         reset()
-        if wasActive { onLoss() }
+        onLoss()
     }
 
     func close() {

@@ -39,7 +39,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     private let toggleKey = HoldShortcut()
     private let escape = HoldShortcut()
     private let chordEscape = HoldShortcut()
-    private var latched = false
+    private let gesture = DictationGesture()
+    private let sounds = DictationSounds()
     private let panel = PreviewPanel()
     private lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var preferences: NSWindow?
@@ -70,6 +71,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     @Published private(set) var needsFnPermission = false
     @Published private(set) var handsFreeEnabled = false
     @Published private(set) var handsFreeError: String?
+    @Published var soundEffects = UserDefaults.standard.object(forKey: "soundEffects") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(soundEffects, forKey: "soundEffects")
+            if !soundEffects { sounds.stop() }
+        }
+    }
+    @Published var idleIndicator = UserDefaults.standard.object(forKey: "idleIndicator") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(idleIndicator, forKey: "idleIndicator")
+            if dismiss == nil { restoreIdle() }
+        }
+    }
     @Published var microphoneUID = UserDefaults.standard.string(forKey: "microphoneUID") ?? "" {
         didSet { UserDefaults.standard.set(microphoneUID, forKey: "microphoneUID") }
     }
@@ -93,24 +106,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         }
         voice.restoreIfNeeded()
         history.refresh()
-        key.onPress = { [weak self] in
-            guard let self else { return }
-            if self.latched { self.coordinator.release() } else { self.pressed() }
-        }
-        key.onRelease = { [weak self] in
-            guard let self, !self.latched else { return }
-            self.coordinator.release()
-        }
-        key.onLoss = { [weak self] in
-            guard let self, !self.latched, self.coordinator.isHolding else { return }
-            self.coordinator.interrupt()
-        }
-        toggleKey.onPress = { [weak self] in
-            guard let self else { return }
-            if self.latched { self.coordinator.release() } else { self.pressed(handsFree: true) }
-        }
-        escape.onPress = { [weak self] in self?.coordinator.cancelCurrent() }
-        chordEscape.onPress = escape.onPress
+        configureGesture()
         coordinator.onEvent = { [weak self] event in self?.render(event) }
         coordinator.onProcessed = { [weak self] in self?.remember(original: $0, inserted: $1) }
         coordinator.onConfirmed = { [weak self] target, text in
@@ -124,11 +120,66 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         chooseShortcut(shortcut)
         if UserDefaults.standard.bool(forKey: "handsFree") { allowHandsFree(true) }
         observeInterruptions()
+        restoreIdle()
         checkEngine()
         if !UserDefaults.standard.bool(forKey: "seenSetup") || mic != .authorized || !bound
             || CommandLine.arguments.contains("--settings") {
             showSettings()
         }
+    }
+
+    private func configureGesture() {
+        key.onPress = { [weak self] in
+            guard let self, !self.sleeping else { return }
+            self.gesture.press()
+        }
+        key.onRelease = { [weak self] in self?.gesture.release() }
+        key.onLoss = { [weak self] in self?.gesture.interrupt() }
+        toggleKey.onPress = { [weak self] in self?.gesture.toggle() }
+        escape.onPress = { [weak self] in self?.gesture.cancel() }
+        chordEscape.onPress = escape.onPress
+        panel.onStartHandsFree = { [weak self] in
+            guard let self, !self.busy else { return }
+            self.gesture.toggle()
+        }
+        panel.onFinish = { [weak self] in self?.finishListening() }
+        gesture.onPending = { [weak self] pending in
+            guard let self, !self.sleeping else { return }
+            if pending {
+                self.bindEscape(modifiers: self.shortcut.modifiers)
+                if !self.busy {
+                    self.dismiss?.cancel()
+                    self.dismiss = nil
+                    self.panel.show(on: nil)
+                }
+            } else {
+                // The same key-down may synchronously become a real hold.
+                // Don't collapse the preview between preparing and listening.
+                Task { [weak self] in
+                    guard let self, !self.gesture.isPending, !self.coordinator.isHolding else { return }
+                    self.unbindEscape()
+                    if self.dismiss == nil { self.restoreIdle() }
+                }
+            }
+        }
+        gesture.onStart = { [weak self] handsFree in
+            guard let self, !self.sleeping else { return false }
+            self.pressed(handsFree: handsFree)
+            return self.coordinator.isHolding
+        }
+        gesture.onFinish = { [weak self] in self?.coordinator.release() }
+        gesture.onCancel = { [weak self] in self?.coordinator.cancelCurrent() }
+        gesture.onInterrupt = { [weak self] in self?.coordinator.interrupt() }
+    }
+
+    private func bindEscape(modifiers: Int) {
+        _ = escape.bindEscape(modifiers: 0)
+        if modifiers != 0 { _ = chordEscape.bindEscape(modifiers: modifiers) }
+    }
+
+    private func unbindEscape() {
+        escape.unbind()
+        chordEscape.unbind()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -152,6 +203,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         escape.close()
         chordEscape.close()
         sleeping = true
+        gesture.reset()
+        sounds.stop()
         voice.cancel()
         corrections.stop()
         forgetRecent()
@@ -181,6 +234,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         guard !busy else { return }
         needsFnPermission = false
         if key.bind(choice) {
+            if shortcut != choice { gesture.reset() }
             shortcut = choice
             bound = true
             shortcutError = nil
@@ -275,7 +329,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         }
     }
 
-    private func pressed(handsFree: Bool = false) {
+    private func pressed(handsFree: Bool) {
         guard !sleeping, !coordinator.isHolding else { return }
         guard !voice.busy else {
             showNotice("My Voice is busy. Try again when setup finishes.")
@@ -291,19 +345,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             showNotice("Open My Voice in Settings to retry setup or turn filtering off.")
             return
         } else if ready, let engine {
-            speech = LocalSpeech(engine: engine, microphoneUID: microphoneUID, review: settings.reviewsSpeech,
-                                 voice: voice.enabled ? voice.profile : nil)
+            let local = LocalSpeech(engine: engine, microphoneUID: microphoneUID, review: settings.reviewsSpeech,
+                                    voice: voice.enabled ? voice.profile : nil)
+            local.onMicrophone = { [weak self] event in
+                guard let self, self.soundEffects, !self.sleeping else { return }
+                switch event {
+                case .opened: self.sounds.play(.start)
+                case .stopped: self.sounds.play(.finish)
+                case .cancelled: self.sounds.play(.cancel)
+                }
+            }
+            speech = local
         } else {
             if probing { showNotice("Checking on-device speech. Try again shortly.") }
             else { showSettings() }
             return
         }
         runningSample = speech is PasteSample
-        latched = handsFree
-        // Reserve Escape only during a hold, with and without its modifiers.
-        _ = escape.bindEscape(modifiers: 0)
-        let chord = handsFree ? HoldShortcut.handsFreeModifiers : shortcut.modifiers
-        if chord != 0 { _ = chordEscape.bindEscape(modifiers: chord) }
+        if handsFree { bindEscape(modifiers: HoldShortcut.handsFreeModifiers) }
         let front = NSWorkspace.shared.frontmostApplication
         let originalPID = front?.processIdentifier
         let writing = runningSample ? nil : formatter.forApplication(front?.bundleIdentifier)
@@ -350,12 +409,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     func toggleTest() {
         if testNextHold {
             disarmTest()
-            panel.hide()
+            restoreIdle()
             return
         }
         guard !busy, accessibility, bound else { return }
         testNextHold = true
-        showNotice("Click a text field. Hold and release " + shortcut.label + " to paste “Flow Local test” without the mic.")
+        showNotice("Click a text field. Hold or double-tap " + shortcut.label + " to try “Flow Local test” without the mic.")
         sampleTimer = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(60)) } catch { return }
             self?.disarmTest()
@@ -369,10 +428,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
 
     private func render(_ event: HoldEvent) {
-        if !coordinator.isHolding {
-            latched = false
-            escape.unbind()
-            chordEscape.unbind()
+        if !coordinator.isHolding, !gesture.isPending {
+            if gesture.isRecording { gesture.reset() }
+            unbindEscape()
         }
         if coordinator.busy != busy {
             busy = coordinator.busy
@@ -382,16 +440,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         switch event {
         case .preparing:
             dismiss?.cancel()
+            dismiss = nil
             panel.show(on: nil)
         case .listening:
-            if runningSample { panel.sample() }
-            else { panel.listening(handsFree: latched, matchingVoice: voice.enabled) }
+            if runningSample { panel.sample(handsFree: gesture.isHandsFree) }
+            else { panel.listening(handsFree: gesture.isHandsFree, matchingVoice: voice.enabled) }
         case let .transcript(text, settled): panel.update(text: text, settled: settled)
         case let .level(value): panel.setLevel(value)
         case .finishing: panel.finishing()
         case let .notice(message): showNotice(message)
-        case .idle: panel.hide()
+        case .idle: restoreIdle()
         }
+    }
+
+    private func restoreIdle() {
+        guard !sleeping, !busy, !gesture.isPending else { return }
+        dismiss?.cancel()
+        dismiss = nil
+        if idleIndicator { panel.idle() } else { panel.hide() }
     }
 
     private func showNotice(_ message: String) {
@@ -400,7 +466,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         panel.notice(message)
         dismiss = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            self?.panel.hide()
+            self?.restoreIdle()
         }
     }
 
@@ -420,18 +486,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
                 do { try await Task.sleep(for: .milliseconds(175)) } catch { return }
             }
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
-            self?.panel.hide()
+            self?.restoreIdle()
         }
     }
 
     private func updateIcon() {
+        panel.isReady = ready && !sleeping
         let symbol = busy || voice.phase == .recording ? "waveform.circle.fill" :
             (coordinator.uninserted.isEmpty ? "waveform" : "waveform.badge.exclamationmark")
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Flow Local")
             ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: "Flow Local")
         image?.isTemplate = true
         item.button?.image = image
-        item.button?.toolTip = ready ? "Flow Local · Hold \(shortcut.label)" : "Flow Local · Set up dictation"
+        item.button?.toolTip = ready ? "Hold \(shortcut.label) to speak or double-tap for hands-free" : "Flow Local · Set up dictation"
     }
 
     @objc func showSettings() { openSettings() }
@@ -477,7 +544,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             return entry
         }
 
-        let title = ready ? "Hold \(shortcut.label) to dictate" : "Set up dictation to get started"
+        let title = ready ? "Hold \(shortcut.label) or double-tap for hands-free" : "Set up dictation to get started"
         if voice.canCancel {
             _ = add("Cancel Voice Setup", #selector(cancelVoiceSetup))
         } else if coordinator.isHolding {
@@ -520,21 +587,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     @objc private func stopListening() {
         guard coordinator.isHolding else { return }
         key.reset()
-        coordinator.interrupt()
+        gesture.interrupt()
     }
 
     @objc private func cancelVoiceSetup() { voice.cancel() }
 
     @objc private func finishListening() {
-        key.reset()
-        toggleKey.reset()
-        coordinator.release()
+        gesture.finish()
     }
 
     @objc private func cancelListening() {
-        key.reset()
-        toggleKey.reset()
-        coordinator.cancelCurrent()
+        gesture.cancel()
     }
 
     @objc private func copyResult(_ sender: NSMenuItem) {
@@ -613,13 +676,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         forgetRecent()
         disarmTest()
         dismiss?.cancel()
+        dismiss = nil
         key.reset()
         toggleKey.reset()
+        gesture.reset()
+        unbindEscape()
+        sounds.stop()
         coordinator.interrupt()
         panel.hide()
     }
 
-    @objc private func wake() { sleeping = false; history.wake() }
+    @objc private func wake() {
+        sleeping = false
+        history.wake()
+        refreshPermissions()
+        restoreIdle()
+    }
     @objc private func clockChanged() { history.refresh() }
     @objc private func stopObservingEdits() { corrections.stop() }
 }

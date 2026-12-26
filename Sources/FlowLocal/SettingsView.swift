@@ -154,21 +154,35 @@ struct SettingsView: View {
     }
 
     private var home: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 14) {
             ShortcutBanner(shortcut: app.shortcut)
             VStack(spacing: 0) {
                 SettingRow("Keyboard shortcut", detail: app.shortcutError ?? app.shortcut.hint) {
                     if app.needsFnPermission {
                         Button("Enable Fn", action: app.retryFn).disabled(app.busy)
+                    } else if app.shortcut == .fn,
+                              let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+                        Button("Keyboard Settings") { NSWorkspace.shared.open(url) }
+                            .buttonStyle(.link).font(.callout)
                     }
                     Picker("Hold to talk", selection: Binding(get: { app.shortcut }, set: app.chooseShortcut)) {
                         ForEach(Shortcut.allCases) { choice in Text(choice.label).tag(choice) }
                     }.labelsHidden().frame(width: 136).disabled(app.busy)
                 }
                 Divider()
-                SettingRow("Hands-free", detail: app.handsFreeError ?? "Press ⌃ ⌥ ⇧ Space once to start and again to paste.") {
-                    Toggle("Hands-free", isOn: Binding(get: { app.handsFreeEnabled }, set: app.allowHandsFree))
+                SettingRow("Extra hands-free shortcut", detail: app.handsFreeError ?? "Use ⌃ ⌥ ⇧ Space as a second way to start and stop.") {
+                    Toggle("Extra hands-free shortcut", isOn: Binding(get: { app.handsFreeEnabled }, set: app.allowHandsFree))
                         .flowSwitch().disabled(app.busy)
+                }
+                Divider()
+                HStack(spacing: 18) {
+                    SettingRow("Sound effects") {
+                        Toggle("Sound effects", isOn: $app.soundEffects).flowSwitch()
+                    }.help("Play a soft sound when dictation starts, finishes or is cancelled")
+                    Divider().frame(height: 20)
+                    SettingRow("Idle indicator") {
+                        Toggle("Idle indicator", isOn: $app.idleIndicator).flowSwitch()
+                    }.help("Show the small waveform above the Dock. Click it for hands-free dictation.")
                 }
             }
             .flowGroup()
@@ -199,7 +213,7 @@ struct SettingsView: View {
     }
 
     private var setupInformation: String {
-        if app.testNextHold { return "The next hold uses sample text with the mic off." }
+        if app.testNextHold { return "Your next dictation uses sample text with the mic off." }
         if !app.voice.ready { return app.voice.issue ?? "Preparing My Voice…" }
         if let error = app.modelIssue { return error }
         if !app.ready { return app.probing ? "Preparing on-device speech…" : "Finish setup to start dictating." }
@@ -259,15 +273,15 @@ private struct ShortcutBanner: View {
                     let envelope = exp(-pow((t - 0.56) / 0.35, 2))
                     let signal = abs(sin(10.5 * t) + 0.34 * cos(33 * t))
                     let height = 3.5 + envelope * (11 + signal * 61)
-                    let rect = CGRect(x: size.width - 242 + CGFloat(index) * 6,
+                    let rect = CGRect(x: size.width - 205 + CGFloat(index) * 5,
                                       y: (size.height - height) / 2, width: 3.5, height: height)
                     let ink = Color(red: 0.46, green: 0.98, blue: 0.8).opacity(Double(0.16 + 0.8 * envelope))
                     context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(ink))
                 }
             }
             .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Hold to speak").font(.system(size: 16, weight: .medium))
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Hold to speak or double-tap for hands-free").font(.system(size: 15, weight: .medium))
                 HStack(spacing: 6) {
                     ForEach(shortcut == .fn ? [shortcut.label] : shortcut.label.components(separatedBy: " "), id: \.self) { part in
                         Text(part).font(.system(size: 18, weight: .medium))
@@ -276,11 +290,11 @@ private struct ShortcutBanner: View {
                             .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.27)))
                     }
                 }
-                Text("Release to paste. Press Esc to cancel.").font(.system(size: 12))
+                Text("Release to paste. In hands-free, tap again or click ✓.\nPress Esc to cancel.").font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.78))
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 22)
-        }.frame(height: 136).clipShape(RoundedRectangle(cornerRadius: 16))
+        }.frame(height: 126).clipShape(RoundedRectangle(cornerRadius: 16))
     }
 }

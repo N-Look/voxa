@@ -1,7 +1,72 @@
+import AppKit
 import XCTest
 @testable import FlowLocal
 
 final class HoldCoordinatorTests: XCTestCase {
+    @MainActor
+    func testFnDoubleTapAndNonactivatingCheckmarkEachFinishExactlyOneTake() async throws {
+        _ = NSApplication.shared
+        let rig = HoldFixture()
+        let fn = FunctionKey()
+        let shortcut = HoldShortcut()
+        let gesture = DictationGesture()
+        var tick: NSButton?
+        let preview = PreviewPanel { panel in
+            if let button = panel.contentView as? NSButton { tick = button }
+        }
+        defer { shortcut.close(); preview.hide() }
+        fn.onChange = { shortcut.handle(down: $0) }
+        shortcut.onPress = { gesture.press() }
+        shortcut.onRelease = { gesture.release() }
+        preview.onFinish = { gesture.finish() }
+        gesture.onFinish = { rig.holds.release() }
+        var takes: [ControlledSpeech] = []
+        gesture.onStart = { handsFree in
+            XCTAssertTrue(handsFree)
+            let speech = ControlledSpeech()
+            takes.append(speech)
+            rig.holds.press(speech: speech, target: FakeTarget(rig.field))
+            return rig.holds.isHolding
+        }
+        rig.holds.onEvent = { [weak rig, weak gesture, weak preview] event in
+            rig?.events.append(event)
+            switch event {
+            case .preparing: preview?.show(on: nil)
+            case .listening: preview?.listening(handsFree: gesture?.isHandsFree == true)
+            case .finishing: preview?.finishing()
+            case .idle: preview?.idle()
+            default: break
+            }
+        }
+        func tap() {
+            // Duplicate HID and modifier events, including redundant releases.
+            for down in [true, true, false, false] { fn.receive(down) }
+        }
+        for i in 0..<2 {
+            tap()
+            XCTAssertEqual(takes.count, i)
+            tick = nil
+            tap()
+            try await waitFor { rig.events.last == .listening }
+            XCTAssertTrue(gesture.isHandsFree)
+            XCTAssertEqual(takes.count, i + 1)
+            let take = try XCTUnwrap(takes.last)
+            take.emit("In progress")
+            let checkmark = try XCTUnwrap(tick)
+            XCTAssertEqual(checkmark.accessibilityLabel(), "Finish and paste")
+            XCTAssertEqual(rig.field.attempts.count, i)
+            if i == 0 { checkmark.performClick(nil) } else { tap() }
+            checkmark.performClick(nil)
+            try await waitFor { take.waitingToFinish }
+            try await take.finish("Take \(i)")
+            try await waitFor { !rig.holds.busy }
+            XCTAssertEqual(take.stopCount, 1)
+            XCTAssertEqual(rig.events.last, .idle)
+        }
+        XCTAssertEqual(rig.field.attempts, ["Take 0", "Take 1"])
+        XCTAssertTrue(rig.holds.uninserted.isEmpty)
+    }
+
     @MainActor
     func testHistoryReceivesOnlyCompletedTextOncePerHoldIncludingCopyOnly() async throws {
         let rig = HoldFixture()

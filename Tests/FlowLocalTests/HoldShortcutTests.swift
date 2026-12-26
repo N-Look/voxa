@@ -16,30 +16,27 @@ final class HoldShortcutTests: XCTestCase {
     }
 
     @MainActor
-    func testFnAllowsGlobeTapDeduplicatesSignalsAndStopsOnLoss() async throws {
+    func testFnForwardsShortTapsDeduplicatesSignalsAndStopsOnLoss() async {
         let key = FunctionKey()
         var events: [String] = []
         key.onChange = { events.append($0 ? "down" : "up") }
         key.onLoss = { events.append("lost") }
         key.receive(true)
         key.receive(false)
-        try await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(events, [])
+        XCTAssertEqual(events, ["down", "up"])
+        events.removeAll()
         key.receive(true)
         key.receive(true)
-        try await Task.sleep(for: .milliseconds(150))
         key.receive(true)
         XCTAssertEqual(events, ["down"])
         key.receive(false)
         key.receive(false)
         key.receive(true)
-        try await Task.sleep(for: .milliseconds(150))
         key.interrupt()
         key.receive(false)
         key.receive(true)
         key.close()
-        try await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(events, ["down", "up", "down", "lost"])
+        XCTAssertEqual(events, ["down", "up", "down", "lost", "down"])
     }
 
     @MainActor
