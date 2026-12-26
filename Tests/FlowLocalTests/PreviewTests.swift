@@ -160,7 +160,7 @@ final class PreviewTests: XCTestCase {
     }
 
     @MainActor
-    func testWaveformAppearsWithSoundAndClearsAfterSilenceInBothModes() async throws {
+    func testWaveformStaysVisibleThroughPausesInBothModes() async throws {
         _ = NSApplication.shared
         try XCTSkipIf(NSScreen.screens.isEmpty, "No display is attached.")
         var presented: [NSPanel] = []
@@ -168,26 +168,37 @@ final class PreviewTests: XCTestCase {
         defer { preview.hide() }
         preview.show(on: nil)
         let meter = try XCTUnwrap(presented.last?.contentView?.subviews.first { !($0 is TranscriptView) })
-        func hasWaveform() throws -> Bool {
-            try centerRow(of: meter).contains { $0.alphaComponent > 0.3 && $0.blueComponent - $0.redComponent > 0.15 }
+        func isBlue(_ color: NSColor) -> Bool {
+            color.alphaComponent > 0.3 && color.blueComponent - color.redComponent > 0.15
+        }
+        func checkWaveformOnly() throws {
+            let row = try centerRow(of: meter)
+            XCTAssertTrue(row.contains(where: isBlue))
+            // Ignore the outline, which can turn white in Increase Contrast.
+            let inside = row.dropFirst(row.count / 10).dropLast(row.count / 10)
+            XCTAssertFalse(inside.contains { $0.alphaComponent > 0.5 && $0.redComponent > 0.85 })
         }
         for handsFree in [false, true] {
             preview.listening(handsFree: handsFree)
             XCTAssertEqual(meter.accessibilityValue() as? String, handsFree ? "Hands-free" : "Listening")
-            XCTAssertFalse(try hasWaveform())
+            try checkWaveformOnly()
+            let resting = try pixels(of: meter)
             for _ in 0..<20 { preview.setLevel(0.02) }
-            XCTAssertFalse(try hasWaveform())
+            XCTAssertEqual(try pixels(of: meter), resting)
             for _ in 0..<20 { preview.setLevel(0.8) }
+            try checkWaveformOnly()
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                XCTAssertTrue(try hasWaveform())
+                XCTAssertNotEqual(try pixels(of: meter), resting)
             }
             for _ in 0..<20 { preview.setLevel(0) }
-            XCTAssertFalse(try hasWaveform())
+            XCTAssertEqual(try pixels(of: meter), resting)
         }
+        preview.finishing()
+        XCTAssertFalse(try centerRow(of: meter).contains(where: isBlue))
     }
 
     @MainActor
-    func testCompactModeKeepsStatusAccessibleWithoutDrawingTheLabel() async throws {
+    func testRecordingModesKeepStatusAccessibleWithoutDrawingTheLabel() async throws {
         _ = NSApplication.shared
         try XCTSkipIf(NSScreen.screens.isEmpty, "No display is attached.")
         var presented: [NSPanel] = []
@@ -206,15 +217,13 @@ final class PreviewTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(NSColor(cgColor: background)?.usingColorSpace(.sRGB)).redComponent,
                            0, accuracy: 0.01)
         }
-        preview.listening(handsFree: true, matchingVoice: true)
-        XCTAssertEqual(meter.accessibilityValue() as? String, "My Voice")
-        let matching = try pixels(of: meter)
-        preview.update(text: "Fresh words", settled: "")
-        XCTAssertEqual(meter.accessibilityValue() as? String, "Hands-free")
-        XCTAssertEqual(try pixels(of: meter), matching)
-        if !workspace.accessibilityDisplayShouldReduceMotion {
-            preview.setLevel(0.98)
-            XCTAssertNotEqual(try pixels(of: meter), matching)
+        for handsFree in [false, true] {
+            preview.listening(handsFree: handsFree, matchingVoice: true)
+            XCTAssertEqual(meter.accessibilityValue() as? String, "My Voice")
+            let matching = try pixels(of: meter)
+            preview.update(text: "Fresh words", settled: "")
+            XCTAssertEqual(meter.accessibilityValue() as? String, handsFree ? "Hands-free" : "Listening")
+            XCTAssertEqual(try pixels(of: meter), matching)
         }
     }
 

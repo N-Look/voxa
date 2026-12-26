@@ -416,7 +416,7 @@ private final class MicrophoneView: Surface {
         if level == 0 && samples.allSatisfy({ $0 == 0 }) { return }
         samples.removeFirst()
         samples.append(level)
-        // Bridge short gaps between syllables, then clear the whole trace.
+        // Bridge short gaps between syllables, then settle back to the low bars.
         if samples.suffix(3).allSatisfy({ $0 == 0 }) {
             samples = Array(repeating: 0, count: Self.barCount)
         }
@@ -424,9 +424,9 @@ private final class MicrophoneView: Surface {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        // The checkmark itself indicates hands-free mode, even while matching
-        // a voice. VoiceOver still gets the state via setAccessibilityValue.
-        if !showsFinish {
+        // During capture the waveform is the status. VoiceOver still gets
+        // the state name, including while My Voice is checking the speaker.
+        if state == .finishing {
             let label = state.rawValue as NSString
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 13, weight: .medium),
@@ -436,24 +436,28 @@ private final class MicrophoneView: Surface {
             label.draw(at: NSPoint(x: (bounds.midX - size.width / 2).rounded(),
                                    y: (bounds.midY - size.height / 2).rounded()),
                        withAttributes: attrs)
+            return
         }
-        guard samples.contains(where: { $0 > 0 }) else { return }
+
+        // The first tap can still become a double tap. Turn blue only when
+        // recording starts, and keep the resting shape visible in silence.
+        (state == .preparing ? NSColor.lightGray : Self.azure).setFill()
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        Self.azure.setFill()
-        // Frame the held status symmetrically so it stays still during pauses.
-        let count = showsFinish ? Self.barCount : 5
+        let hasSound = samples.contains { $0 > 0 }
+        let count = showsFinish ? Self.barCount : 2 * Self.barCount - 1
         let center = count / 2
-        for (i, amplitude) in samples.suffix(count).enumerated() {
-            let energy = reduced ? (i.isMultiple(of: 2) ? 0.3 : 0.65) : amplitude
-            let taper = CGFloat(abs(center - i)) / CGFloat(center)
-            let height = 3 + (energy * (18 - 10 * taper)).rounded()
-            let bar = NSRect(x: 12 + CGFloat(i) * 4, y: bounds.midY - height / 2, width: 2.5, height: height)
+        let start: CGFloat = showsFinish ? 12 : bounds.midX - CGFloat(center) * 4 - 1.25
+        for i in 0..<count {
+            // Mirror the newest level out from the center of the held pill.
+            // In hands-free mode keep the trace on the left of the checkmark.
+            let distance = abs(center - i)
+            let amplitude = samples[showsFinish ? i : center - distance]
+            let energy = reduced && hasSound ? (i.isMultiple(of: 2) ? 0.3 : 0.65) : amplitude
+            let taper = CGFloat(distance) / CGFloat(center)
+            let resting: CGFloat = i.isMultiple(of: 2) ? 4 : 6
+            let height = max(resting, 3 + (energy * (18 - 10 * taper)).rounded())
+            let bar = NSRect(x: start + CGFloat(i) * 4, y: bounds.midY - height / 2, width: 2.5, height: height)
             NSBezierPath(roundedRect: bar, xRadius: 1.25, yRadius: 1.25).fill()
-            if !showsFinish {
-                var mirror = bar
-                mirror.origin.x = bounds.width - bar.maxX
-                NSBezierPath(roundedRect: mirror, xRadius: 1.25, yRadius: 1.25).fill()
-            }
         }
     }
 }
