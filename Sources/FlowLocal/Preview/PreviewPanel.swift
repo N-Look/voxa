@@ -12,7 +12,11 @@ final class PreviewPanel {
     private let finish = PillButton(.finish)
     private let transcript = TranscriptView()
     private let meter = MicrophoneView()
-    private var screen: NSScreen?
+    private let dock: DockTracker?
+    private var dockFrame: CGRect?
+    private var screen: NSScreen? {
+        didSet { dock?.watch(screen) }
+    }
     private let present: @MainActor (NSPanel) -> Void
 
     var onStartHandsFree: () -> Void = {}
@@ -27,8 +31,11 @@ final class PreviewPanel {
         }
     }
 
-    init(present: @escaping @MainActor (NSPanel) -> Void = { $0.orderFrontRegardless() }) {
+    init(dock: DockTracker? = nil,
+         present: @escaping @MainActor (NSPanel) -> Void = { $0.orderFrontRegardless() }) {
+        self.dock = dock
         self.present = present
+        dock?.onChange = { [weak self] in self?.dockMoved(to: $0) }
         panel.ignoresMouseEvents = true
         panel.contentView?.addSubview(transcript)
         panel.contentView?.addSubview(meter)
@@ -130,6 +137,7 @@ final class PreviewPanel {
         panel.orderOut(nil)
         transcript.clear()
         screen = nil
+        dockFrame = nil
     }
 
     private var pointerScreen: NSScreen? {
@@ -139,15 +147,22 @@ final class PreviewPanel {
 
     @objc private func screensChanged(_ notification: Notification) {
         guard mode != .hidden else { return }
-        if !NSScreen.screens.contains(where: { $0 == screen }) { screen = pointerScreen }
+        screen = NSScreen.screens.first(where: { $0 == screen }) ?? pointerScreen
+        place()
+    }
+
+    func dockMoved(to frame: CGRect?) {
+        guard mode != .hidden else { return }
+        dockFrame = frame
         place()
     }
 
     private var width: CGFloat { min(440, (screen?.visibleFrame.width ?? 480) - 40) }
 
     private func place() {
-        guard mode != .hidden, let visible = screen?.visibleFrame else { return }
-        let base = visible.minY + 18
+        guard mode != .hidden, let screen else { return }
+        let visible = screen.visibleFrame
+        let base = DockPosition.baseline(display: screen.frame, visible: visible, dock: dockFrame)
         if mode == .idle {
             placeButton(start, x: visible.midX, y: base + start.size.height / 2)
             return
@@ -177,8 +192,6 @@ final class PreviewPanel {
         if actionPanel.contentView !== button {
             actionPanel.contentView = button
             actionPanel.hasShadow = button === start
-            // An auto-hidden Dock can rise over the idle control.
-            actionPanel.level = button === start ? .floating : panel.level
         }
         actionPanel.ignoresMouseEvents = !button.isEnabled
         if actionPanel.frame != frame { actionPanel.setFrame(frame, display: false) }
@@ -199,7 +212,8 @@ private final class PassivePanel: NSPanel {
         isExcludedFromWindowsMenu = true
         isRestorable = false
         animationBehavior = .none
-        level = .statusBar
+        // Stay below the Dock even between measurements or without AX access.
+        level = .floating
         collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .ignoresCycle]
     }
 
@@ -210,6 +224,9 @@ private final class PassivePanel: NSPanel {
 private final class PillButton: NSButton {
     enum Purpose { case start, finish }
     private let purpose: Purpose
+    private var hovered = false {
+        didSet { if oldValue != hovered { needsDisplay = true } }
+    }
     let size: NSSize
     var onPress: () -> Void = {}
 
@@ -222,6 +239,11 @@ private final class PillButton: NSButton {
         refusesFirstResponder = true
         target = self
         action = #selector(pressed)
+        // Neither control activates its window, even when the pointer enters.
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeAlways, .mouseEnteredAndExited],
+                                       owner: self, userInfo: nil))
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         if purpose == .finish {
             toolTip = "Finish and paste"
             setAccessibilityLabel("Finish and paste")
@@ -232,25 +254,35 @@ private final class PillButton: NSButton {
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func pressed() { onPress() }
+    @objc private func displayOptionsChanged(_ notification: Notification) { needsDisplay = true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { hovered = false }
+    }
 
     override func resetCursorRects() {
         if isEnabled { addCursorRect(bounds, cursor: .pointingHand) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let accent = isHighlighted ? NSColor.white : Surface.mint
+        let hover = hovered && isEnabled
+        let accent = isHighlighted ? NSColor.white : hover ? Surface.highlight : Surface.mint
         switch purpose {
         case .start:
             let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 9, yRadius: 9)
-            Surface.ink.setFill()
+            Surface.backdrop(hovered: hover).setFill()
             outline.fill()
             let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-            NSColor.white.withAlphaComponent(contrast ? 0.75 : 0.24).setStroke()
+            NSColor.white.withAlphaComponent(contrast ? 0.75 : hover ? 0.40 : 0.24).setStroke()
             outline.stroke()
             if isEnabled {
                 accent.setFill()
-                for (i, h) in [4, 7, 10, 6, 4].enumerated() {
+                let heights = hover ? [5, 9, 13, 8, 5] : [4, 7, 10, 6, 4]
+                for (i, h) in heights.enumerated() {
                     let bar = NSRect(x: bounds.midX + CGFloat(i - 2) * 4 - 1,
                                      y: bounds.midY - CGFloat(h) / 2, width: 2, height: CGFloat(h))
                     NSBezierPath(roundedRect: bar, xRadius: 1, yRadius: 1).fill()
@@ -261,8 +293,9 @@ private final class PillButton: NSButton {
             }
         case .finish:
             accent.setFill()
-            NSBezierPath(ovalIn: bounds.insetBy(dx: 3, dy: 3)).fill()
-            Surface.ink.setStroke()
+            let inset: CGFloat = hover && !isHighlighted ? 2 : 3
+            NSBezierPath(ovalIn: bounds.insetBy(dx: inset, dy: inset)).fill()
+            NSColor.black.setStroke()
             let tick = NSBezierPath()
             tick.lineWidth = 2.4
             tick.lineCapStyle = .round
@@ -278,21 +311,36 @@ private final class PillButton: NSButton {
 }
 
 class Surface: NSView {
-    static let ink = NSColor(srgbRed: 0.105, green: 0.118, blue: 0.134, alpha: 1)
     static let mint = NSColor(srgbRed: 0.40, green: 0.94, blue: 0.78, alpha: 1)
+    static let highlight = NSColor(srgbRed: 0.62, green: 1, blue: 0.88, alpha: 1)
     override var isFlipped: Bool { true }
+
+    static func backdrop(hovered: Bool = false) -> NSColor {
+        let workspace = NSWorkspace.shared
+        if workspace.accessibilityDisplayShouldReduceTransparency || workspace.accessibilityDisplayShouldIncreaseContrast {
+            return .black
+        }
+        return .black.withAlphaComponent(hovered ? 0.84 : 0.74)
+    }
 
     init(size: NSSize, radius: CGFloat) {
         super.init(frame: NSRect(origin: .zero, size: size))
         wantsLayer = true
-        layer?.backgroundColor = Self.ink.cgColor
         layer?.cornerRadius = radius
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 1
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        layer?.borderColor = NSColor.white.withAlphaComponent(contrast ? 0.7 : 0.16).cgColor
+        displayOptionsChanged()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
+    }
+
+    @objc private func displayOptionsChanged(_ notification: Notification? = nil) {
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        layer?.backgroundColor = Self.backdrop().cgColor
+        layer?.borderColor = NSColor.white.withAlphaComponent(contrast ? 0.7 : 0.16).cgColor
+        needsDisplay = true
     }
 
     @available(*, unavailable)
@@ -311,20 +359,22 @@ private final class MicrophoneView: Surface {
 
     var state: State = .preparing {
         didSet {
-            samples = Array(repeating: 0, count: 9)
+            samples = Array(repeating: 0, count: Self.barCount)
             setAccessibilityValue(state.rawValue)
             needsDisplay = true
         }
     }
-    private var samples = [CGFloat](repeating: 0, count: 9)
+    private static let barCount = 13
+    private var samples = [CGFloat](repeating: 0, count: MicrophoneView.barCount)
     private static let base = NSSize(width: 140, height: 38)
+    private static let compact = NSSize(width: 100, height: 38)
     var showsFinish = false {
         didSet {
             guard showsFinish != oldValue else { return }
             // Include the whole tick immediately, even when a quick second
             // press arrives before the initial reveal has finished.
             layer?.mask = nil
-            setFrameSize(NSSize(width: Self.base.width + (showsFinish ? 34 : 0), height: Self.base.height))
+            setFrameSize(showsFinish ? Self.compact : Self.base)
             needsDisplay = true
         }
     }
@@ -363,23 +413,32 @@ private final class MicrophoneView: Surface {
     override func draw(_ dirtyRect: NSRect) {
         let active = state == .listening || state == .matching || state == .handsFree || state == .sample
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let label = state.rawValue as NSString
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: NSColor.white
-        ]
-        let size = label.size(withAttributes: attrs)
-        let start = ((Self.base.width - size.width - 45) / 2).rounded()
+        // The checkmark itself indicates hands-free mode, even while matching
+        // a voice. VoiceOver still gets the state via setAccessibilityValue.
+        var start: CGFloat = 11
+        if !showsFinish {
+            let label = state.rawValue as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+                .foregroundColor: NSColor.white
+            ]
+            let size = label.size(withAttributes: attrs)
+            start = ((Self.base.width - size.width - 45) / 2).rounded()
+            label.draw(at: NSPoint(x: start + 45, y: (bounds.midY - size.height / 2).rounded()),
+                       withAttributes: attrs)
+        }
         (active ? Self.mint : NSColor.lightGray).setFill()
-        for (i, amplitude) in samples.enumerated() {
-            let quiet: CGFloat = reduced && active ? (i.isMultiple(of: 2) ? 0.3 : 0.65) : 0
+        let count = showsFinish ? Self.barCount : 9
+        let center = count / 2
+        for (i, amplitude) in samples.suffix(count).enumerated() {
+            let quiet: CGFloat = active ? (i.isMultiple(of: 2) ? 0.3 : 0.65) : 0
             let energy = reduced ? quiet : amplitude
-            let height = 3 + (energy * (18 - 2.5 * CGFloat(abs(4 - i)))).rounded()
+            let taper = CGFloat(abs(center - i)) / CGFloat(center)
+            let rest: CGFloat = showsFinish && !i.isMultiple(of: 2) ? 5 : 3
+            let height = rest + (energy * (18 - 10 * taper)).rounded()
             let bar = NSRect(x: start + CGFloat(i) * 4, y: bounds.midY - height / 2, width: 2.5, height: height)
             NSBezierPath(roundedRect: bar, xRadius: 1.25, yRadius: 1.25).fill()
         }
-        label.draw(at: NSPoint(x: start + 45, y: (bounds.midY - size.height / 2).rounded()),
-                   withAttributes: attrs)
     }
 }
 

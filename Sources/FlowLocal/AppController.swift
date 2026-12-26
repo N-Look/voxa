@@ -41,7 +41,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     private let chordEscape = HoldShortcut()
     private let gesture = DictationGesture()
     private let sounds = DictationSounds()
-    private let panel = PreviewPanel()
+    private let panel = PreviewPanel(dock: DockTracker())
     private lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private var preferences: NSWindow?
     private var dismiss: Task<Void, Never>?

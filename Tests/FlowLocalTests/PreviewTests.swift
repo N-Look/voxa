@@ -4,6 +4,31 @@ import XCTest
 
 final class PreviewTests: XCTestCase {
     @MainActor
+    private func pixels(of view: NSView) throws -> Data {
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    }
+
+    @MainActor
+    private func checkHover(_ button: NSButton) throws {
+        let options: NSTrackingArea.Options = [.activeAlways, .mouseEnteredAndExited, .inVisibleRect]
+        XCTAssertTrue(button.trackingAreas.contains { $0.options.isSuperset(of: options) })
+        // Exercise only this off-screen control. No event goes to the system.
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+        }
+        let original = try pixels(of: button)
+        let frame = button.frame
+        button.mouseEntered(with: try event(.mouseEntered))
+        XCTAssertNotEqual(try pixels(of: button), original)
+        XCTAssertEqual(button.frame, frame)
+        button.mouseExited(with: try event(.mouseExited))
+        XCTAssertEqual(try pixels(of: button), original)
+    }
+
+    @MainActor
     func testIdleControlPassesThroughWhenUnavailableAndNeverTakesFocus() async throws {
         _ = NSApplication.shared
         try XCTSkipIf(NSScreen.screens.isEmpty, "No display is attached.")
@@ -26,6 +51,7 @@ final class PreviewTests: XCTestCase {
         XCTAssertTrue(start.acceptsFirstMouse(for: nil))
         XCTAssertTrue(start.refusesFirstResponder)
         XCTAssertEqual(start.accessibilityLabel(), "Start hands-free dictation")
+        try checkHover(start)
         start.performClick(nil)
         XCTAssertEqual(starts, 1)
         preview.hide()
@@ -67,11 +93,13 @@ final class PreviewTests: XCTestCase {
         XCTAssertTrue(tick.acceptsFirstMouse(for: nil))
         XCTAssertTrue(tick.refusesFirstResponder)
         XCTAssertEqual(tick.accessibilityLabel(), "Finish and paste")
+        try checkHover(tick)
         XCTAssertTrue(panel.frame.contains(target.frame))
         XCTAssertEqual(target.level, panel.level)
         XCTAssertEqual(meter.frame.width, panel.frame.width)
         XCTAssertNil(meter.layer?.mask)
-        XCTAssertGreaterThan(panel.frame.width, held.width)
+        XCTAssertGreaterThan(panel.frame.width, idle.width)
+        XCTAssertLessThan(panel.frame.width, held.width)
         let tickFrame = target.frame
         let words = "I can still see what I'm dictating."
         preview.update(text: words, settled: "I can still")
@@ -92,6 +120,38 @@ final class PreviewTests: XCTestCase {
         XCTAssertEqual(target.frame, idle)
         tick.performClick(nil)
         XCTAssertEqual(finishes, 1)
+    }
+
+    @MainActor
+    func testCompactModeKeepsStatusAccessibleWithoutDrawingTheLabel() async throws {
+        _ = NSApplication.shared
+        try XCTSkipIf(NSScreen.screens.isEmpty, "No display is attached.")
+        var presented: [NSPanel] = []
+        let preview = PreviewPanel { presented.append($0) }
+        defer { preview.hide() }
+        preview.show(on: nil)
+        let panel = try XCTUnwrap(presented.last)
+        let surfaces = try XCTUnwrap(panel.contentView).subviews.compactMap { $0 as? Surface }
+        let meter = try XCTUnwrap(surfaces.first { !($0 is TranscriptView) })
+        XCTAssertEqual(surfaces.count, 2)
+        let workspace = NSWorkspace.shared
+        let opaque = workspace.accessibilityDisplayShouldReduceTransparency || workspace.accessibilityDisplayShouldIncreaseContrast
+        for surface in surfaces {
+            let background = try XCTUnwrap(surface.layer?.backgroundColor)
+            XCTAssertEqual(background.alpha, opaque ? 1 : 0.74, accuracy: 0.01)
+            XCTAssertEqual(try XCTUnwrap(NSColor(cgColor: background)?.usingColorSpace(.sRGB)).redComponent,
+                           0, accuracy: 0.01)
+        }
+        preview.listening(handsFree: true, matchingVoice: true)
+        XCTAssertEqual(meter.accessibilityValue() as? String, "My Voice")
+        let matching = try pixels(of: meter)
+        preview.update(text: "Fresh words", settled: "")
+        XCTAssertEqual(meter.accessibilityValue() as? String, "Hands-free")
+        XCTAssertEqual(try pixels(of: meter), matching)
+        if !workspace.accessibilityDisplayShouldReduceMotion {
+            preview.setLevel(0.98)
+            XCTAssertNotEqual(try pixels(of: meter), matching)
+        }
     }
 
     @MainActor
