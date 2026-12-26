@@ -2,6 +2,10 @@
 
 **Hold to speak. Release to paste.** A small, read-only preview shows what the Mac hears while you dictate in English. If you spot a mistake, let go, fix it where you’re typing, then hold the key again to continue at your current cursor.
 
+## Implementation in 0.3.0
+
+The [current guide](README.md) supersedes the historical privacy and storage assumptions below. Fn / Globe is optional. Parakeet can recheck fast speech. The local dictionary can learn a spelling corrected twice in verified fields. My Voice uses an optional eight-second enrollment. History retains only the final text and time for seven days. Both features use separate encrypted files and local Keychain items. No audio recordings are saved.
+
 ## Implementation in 0.2.0
 
 The original plan below describes the 0.1 release. The core interaction is unchanged. Voice capture ends on release. The preview cannot be edited, clicked or used to send anything. Correct words where they were inserted, then hold again.
