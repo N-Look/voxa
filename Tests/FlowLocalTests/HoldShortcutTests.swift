@@ -1,7 +1,47 @@
 import XCTest
+import Carbon.HIToolbox
+import CoreGraphics
 @testable import FlowLocal
 
 final class HoldShortcutTests: XCTestCase {
+    @MainActor
+    func testOnlyDedicatedFnFlagsTriggerTheShortcut() async {
+        XCTAssertEqual(Shortcut(rawValue: "fn"), .fn)
+        XCTAssertEqual(Shortcut.fn.key, kVK_Function)
+        XCTAssertEqual(FunctionKey.fnState(type: .flagsChanged, code: 63, flags: [.maskSecondaryFn]), true)
+        XCTAssertEqual(FunctionKey.fnState(type: .flagsChanged, code: 63, flags: [.maskShift]), false)
+        XCTAssertNil(FunctionKey.fnState(type: .flagsChanged, code: Int64(kVK_Shift), flags: [.maskSecondaryFn]))
+        XCTAssertNil(FunctionKey.fnState(type: .keyDown, code: Int64(kVK_LeftArrow), flags: [.maskSecondaryFn]))
+        XCTAssertNil(FunctionKey.fnState(type: .keyDown, code: 63, flags: [.maskSecondaryFn]))
+    }
+
+    @MainActor
+    func testFnAllowsGlobeTapDeduplicatesSignalsAndStopsOnLoss() async throws {
+        let key = FunctionKey()
+        var events: [String] = []
+        key.onChange = { events.append($0 ? "down" : "up") }
+        key.onLoss = { events.append("lost") }
+        key.receive(true)
+        key.receive(false)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(events, [])
+        key.receive(true)
+        key.receive(true)
+        try await Task.sleep(for: .milliseconds(150))
+        key.receive(true)
+        XCTAssertEqual(events, ["down"])
+        key.receive(false)
+        key.receive(false)
+        key.receive(true)
+        try await Task.sleep(for: .milliseconds(150))
+        key.interrupt()
+        key.receive(false)
+        key.receive(true)
+        key.close()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(events, ["down", "up", "down", "lost"])
+    }
+
     @MainActor
     func testLongHoldStaysActiveUntilOneCarbonRelease() async throws {
         let shortcut = HoldShortcut()

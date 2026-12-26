@@ -52,6 +52,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     @Published private(set) var shortcut = Shortcut(rawValue: UserDefaults.standard.string(forKey: "shortcut") ?? "") ?? .controlShiftSpace
     @Published private(set) var bound = false
     @Published private(set) var shortcutError: String?
+    @Published private(set) var needsFnPermission = false
     @Published private(set) var handsFreeEnabled = false
     @Published private(set) var handsFreeError: String?
     @Published var microphoneUID = UserDefaults.standard.string(forKey: "microphoneUID") ?? "" {
@@ -78,6 +79,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         key.onRelease = { [weak self] in
             guard let self, !self.latched else { return }
             self.coordinator.release()
+        }
+        key.onLoss = { [weak self] in
+            guard let self, !self.latched, self.coordinator.isHolding else { return }
+            self.coordinator.interrupt()
         }
         toggleKey.onPress = { [weak self] in
             guard let self else { return }
@@ -131,15 +136,28 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
 
     func chooseShortcut(_ choice: Shortcut) {
+        guard !busy else { return }
+        needsFnPermission = false
         if key.bind(choice) {
             shortcut = choice
             bound = true
             shortcutError = nil
             UserDefaults.standard.set(choice.rawValue, forKey: "shortcut")
+        } else if choice == .fn {
+            needsFnPermission = true
+            shortcutError = "Fn needs Input Monitoring access. Other shortcuts still work without it."
         } else {
             shortcutError = "Can’t register \(choice.label). Choose another shortcut."
         }
         updateIcon()
+    }
+
+    func retryFn() {
+        if !CGPreflightListenEventAccess() && !CGRequestListenEventAccess() {
+            privacySettings("ListenEvent")
+        } else {
+            chooseShortcut(.fn)
+        }
     }
 
     func checkEngine() {
@@ -355,7 +373,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: "Flow Local")
         image?.isTemplate = true
         item.button?.image = image
-        item.button?.toolTip = ready ? "Flow Local · Hold \(shortcut.hint)" : "Flow Local · Set up dictation"
+        item.button?.toolTip = ready ? "Flow Local · Hold \(shortcut.label)" : "Flow Local · Set up dictation"
     }
 
     @objc func showSettings() {

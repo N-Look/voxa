@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 
 enum Shortcut: String, CaseIterable, Identifiable {
-    case controlShiftSpace, controlOptionSpace, controlShiftD, controlOptionD, f5, f6, f13
+    case controlShiftSpace, controlOptionSpace, controlShiftD, controlOptionD, fn, f5, f6, f13
 
     var id: String { rawValue }
     var label: String {
@@ -11,6 +11,7 @@ enum Shortcut: String, CaseIterable, Identifiable {
         case .controlOptionSpace: "⌃ ⌥ Space"
         case .controlShiftD: "⌃ ⇧ D"
         case .controlOptionD: "⌃ ⌥ D"
+        case .fn: "Fn / Globe"
         case .f5: "F5"
         case .f6: "F6"
         case .f13: "F13"
@@ -22,6 +23,7 @@ enum Shortcut: String, CaseIterable, Identifiable {
         case .controlOptionSpace: "Control + Option + Space"
         case .controlShiftD: "Control + Shift + D"
         case .controlOptionD: "Control + Option + D"
+        case .fn: "If Globe opens emoji or changes language, set “Press 🌐 key to” to “Do Nothing” in Keyboard settings."
         case .f5, .f6: "Use fn too if your keyboard shows media controls."
         case .f13: "For keyboards with a dedicated F13 key."
         }
@@ -30,6 +32,7 @@ enum Shortcut: String, CaseIterable, Identifiable {
         switch self {
         case .controlShiftSpace, .controlOptionSpace: kVK_Space
         case .controlShiftD, .controlOptionD: kVK_ANSI_D
+        case .fn: kVK_Function
         case .f5: kVK_F5
         case .f6: kVK_F6
         case .f13: kVK_F13
@@ -44,7 +47,7 @@ enum Shortcut: String, CaseIterable, Identifiable {
     }
 }
 
-/// Register just the configured chord. No event tap or general key monitor.
+/// Register a single Carbon chord, or observe the dedicated Fn modifier.
 @MainActor
 final class HoldShortcut {
     private static let signature: OSType = 0x464C4F57 // FLOW
@@ -52,11 +55,13 @@ final class HoldShortcut {
     static let handsFreeModifiers = controlKey | optionKey | shiftKey
     private var handler: EventHandlerRef?
     private var hotKey: EventHotKeyRef?
+    private var function: FunctionKey?
     private var token: UInt32 = 0
     private var selected: Shortcut?
     private var held = false
     var onPress: () -> Void = {}
     var onRelease: () -> Void = {}
+    var onLoss: () -> Void = {}
 
     init() {
         var events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
@@ -82,7 +87,23 @@ final class HoldShortcut {
 
     func bind(_ shortcut: Shortcut) -> Bool {
         if shortcut == selected { return true }
-        guard register(shortcut.key, modifiers: shortcut.modifiers) else { return false }
+        guard !held else { return false }
+        if shortcut == .fn {
+            let listener = FunctionKey()
+            listener.onChange = { [weak self] in self?.handle(down: $0) }
+            listener.onLoss = { [weak self] in
+                guard let self, self.held else { return }
+                self.reset()
+                self.onLoss()
+            }
+            guard listener.start() else { return false }
+            unbind()
+            function = listener
+        } else {
+            guard register(shortcut.key, modifiers: shortcut.modifiers) else { return false }
+            function?.close()
+            function = nil
+        }
         selected = shortcut
         return true
     }
@@ -112,10 +133,13 @@ final class HoldShortcut {
 
     func reset() {
         held = false
+        function?.reset()
     }
 
     func unbind() {
         reset()
+        function?.close()
+        function = nil
         if let hotKey { UnregisterEventHotKey(hotKey) }
         hotKey = nil
         token = 0

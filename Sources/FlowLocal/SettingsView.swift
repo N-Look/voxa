@@ -150,6 +150,9 @@ struct SettingsView: View {
             ShortcutBanner(shortcut: app.shortcut)
             VStack(spacing: 0) {
                 SettingRow("Keyboard shortcut", detail: app.shortcutError ?? app.shortcut.hint) {
+                    if app.needsFnPermission {
+                        Button("Enable Fn", action: app.retryFn).disabled(app.busy)
+                    }
                     Picker("Hold to talk", selection: Binding(get: { app.shortcut }, set: app.chooseShortcut)) {
                         ForEach(Shortcut.allCases) { choice in Text(choice.label).tag(choice) }
                     }.labelsHidden().frame(width: 136).disabled(app.busy)
@@ -256,8 +259,8 @@ private struct ShortcutBanner: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Hold to speak").font(.system(size: 16, weight: .medium))
                 HStack(spacing: 6) {
-                    ForEach(shortcut.label.split(separator: " "), id: \.self) { part in
-                        Text(String(part)).font(.system(size: 18, weight: .medium))
+                    ForEach(shortcut == .fn ? [shortcut.label] : shortcut.label.components(separatedBy: " "), id: \.self) { part in
+                        Text(part).font(.system(size: 18, weight: .medium))
                             .padding(.horizontal, 11).frame(minWidth: 36, minHeight: 34)
                             .background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 7))
                             .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.27)))
