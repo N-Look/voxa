@@ -1,5 +1,16 @@
 # Speech and reliability checks
 
+## Flow Local 0.4.0
+
+The signed 0.4.0 app passed strict signature checks and both bundled model manifest checks. Its signing requirement matched 0.3.0. With IP networking denied to the optimized test host, 107 tests passed and the two optional public dataset benchmarks were skipped. Core ML again logged an E5RT shape diagnostic. Both speech and speaker checks completed.
+
+- The input tests use a 145 ms hold threshold and a 350 ms gap from the first release to the second press. Duplicate Fn events drove two hands-free takes through the coordinator. A click on the AppKit checkmark finished one and a subsequent Fn tap finished the other. The test editor received each result once.
+- Panel tests checked focus, click-through behaviour, the unavailable state, transcript growth and stale clicks after finishing. Settings rendered in both light and dark appearances.
+- The opening cue is a 36 ms sweep. Mixing it into simulated room noise at 10% of its amplitude in four timing cases produced no preview or final words. This check does not measure audibility, Bluetooth latency or the acoustic path from a real speaker to a microphone.
+- Across 80 synthetic dictations, 74 matched exactly after normalization. The other six accounted for eight word errors out of 404 reference words. None returned empty text. The 1,803-second continuous synthetic check had zero anchor errors.
+
+Run `sh Tools/check-offline.sh "build/0.4.0/Flow Local.app"` to repeat the checks. The automated suite does not press a physical Fn key, listen to the owner or paste into Codex.
+
 ## Flow Local 0.3.0
 
 The tests on this Mac used local synthetic speech and public recordings. They did not open the microphone, enroll the owner or collect text from another app. A word error is an insertion, deletion or substitution against the reference. Capitalization, punctuation and apostrophes are ignored. Digits and spelled-out numbers are different in the corpus comparisons.
