@@ -2,6 +2,10 @@
 
 **Hold to speak. Release to paste.** A small, read-only preview shows what the Mac hears while you dictate in English. If you spot a mistake, let go, fix it where you’re typing, then hold the key again to continue at your current cursor.
 
+## Implementation in 0.4.0
+
+The same shortcut now supports holding or double-tapping. A quick tap shows the control without starting capture. Double-tap for hands-free, then tap once or click the checkmark to finish. The small idle waveform is also a hands-free start button. The transcript stays read-only and click-through. Sound effects follow microphone activity. The idle indicator and sounds each have an independent switch under Dictation. See the [current guide](README.md) for Fn setup.
+
 ## Implementation in 0.3.0
 
 The [current guide](README.md) supersedes the historical privacy and storage assumptions below. Fn / Globe is optional. Parakeet can recheck fast speech. The local dictionary can learn a spelling corrected twice in verified fields. My Voice uses an optional eight-second enrollment. History retains only the final text and time for seven days. Both features use separate encrypted files and local Keychain items. No audio recordings are saved.

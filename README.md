@@ -1,6 +1,6 @@
 # Flow Local
 
-Private English dictation for macOS 26. Hold a shortcut to talk, watch three lines of live text at the bottom of the screen, and release to paste once. The preview never takes focus. Flow Local never presses Return.
+Private English dictation for macOS 26. Hold a shortcut to talk or double-tap it for hands-free dictation. A small waveform expands into a three-line live preview at the bottom of the screen. It leaves the editor focused. Flow Local never presses Return.
 
 ## Start dictating
 
@@ -9,11 +9,18 @@ Private English dictation for macOS 26. Hold a shortcut to talk, watch three lin
 3. In **Dictation**, click the field under **Try it here**. Hold the shortcut shown on the page, wait for **Listening**, speak, then release all the keys. The default is **Control + Shift + Space**. Existing choices are preserved.
 4. Try the same in a blank chat composer. If you spot an error, release, fix it in the destination and hold again. A fresh hold uses the new selection or caret.
 
-Choose **Dictation → Keyboard shortcut → Fn / Globe** to hold just that key. Flow Local ignores taps under 100 ms. Use **Enable Fn** if macOS requires Input Monitoring. If Globe opens emoji or changes languages, set **System Settings → Keyboard → Press 🌐 key to → Do Nothing**. Flow Local leaves that system setting alone. Other shortcuts use registered hotkeys.
+### Hands-free and sound
 
-**Escape** cancels the active take when available. The waveform menu also offers **Cancel Dictation**. **Finish and Paste** ends normally. **Stop Listening** stops automatic insertion and keeps any available words for manual copy. Turn on **Hands-free** to use Control + Option + Shift + Space once to start and again to finish.
+- **Hold** your shortcut until you hear the start sound or see **Listening**, then speak. Release to finish and paste. A quick single tap only previews the control. It does not open the microphone.
+- **Double-tap** your shortcut or **click the small waveform** once to start hands-free. Speak after the start sound. The microphone stays on through pauses. Tap the shortcut again or click **✓** to finish and paste once. **Extra hands-free shortcut** also lets you toggle this mode with Control + Option + Shift + Space.
+- **Escape** cancels the active take when available. The waveform menu also offers **Cancel Dictation**. **Finish and Paste** ends normally. **Stop Listening** stops automatic insertion and keeps any available words for manual copy.
+- **Dictation → Sound effects** controls the start, finish and cancel sounds. The finish sound marks the end of microphone capture. Pasting can take another moment. **Idle indicator** hides or shows the small waveform between dictations. An amber dot means setup is incomplete or Flow Local is getting ready. Both switches start on.
 
-The practice field supports selection, typing and Undo. It clears when you change pages or close Settings. A real dictation there follows your History preference. **Show preview** demonstrates the overlay without the mic. **Audio & access → Test Paste** makes the next shortcut within one minute insert “Flow Local test” once without recording.
+### Using Fn / Globe
+
+Choose **Dictation → Keyboard shortcut → Fn / Globe**. Use **Enable Fn** if macOS requires Input Monitoring. macOS can also use this key for emoji, input switching or Apple Dictation. Click **Keyboard Settings** beside the shortcut, then set **Press 🌐 key to → Do Nothing**. Check the Dictation shortcut on the same page if Apple Dictation still starts on a double press. The app itself leaves system keyboard preferences alone. See [Apple’s Keyboard settings guide](https://support.apple.com/guide/mac-help/kbdm162/mac).
+
+The practice field supports selection, typing and Undo. It clears when you change pages or close Settings. A real dictation there follows your History preference. **Show preview** demonstrates the overlay without the mic. **Audio & access → Test Paste** uses “Flow Local test” for the next dictation started within one minute. You can try holding or double-tapping without recording, playing microphone sounds or adding to History.
 
 ## Dictation history
 
@@ -73,8 +80,8 @@ Use macOS 26 and Xcode 26 with Swift 6.2. There are no Swift package dependencie
 ```sh
 make parakeet       # Optional one-time download, about 464 MB
 make voice          # Optional one-time download for My Voice, about 95 MB unpacked
-make app APP="build/0.3.0/Flow Local.app"
-open "build/0.3.0/Flow Local.app" --args --settings
+make app APP="build/0.4.0/Flow Local.app"
+open "build/0.4.0/Flow Local.app" --args --settings
 ```
 
 A checkout without either download builds with Apple speech alone. Build commands verify SHA-256 hashes and cache models under `.build/Models`. The app bundles the verified weights and has no downloader. Parakeet uses the [Fluid Inference Core ML conversion](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml) of [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2). My Voice uses [VoxLock Core ML](https://huggingface.co/AuWhale/auwhale-voxlock-coreml) and [ECAPA-TDNN Core ML](https://huggingface.co/enzolabs/ecapa-tdnn-coreml). See [speech attribution](Packaging/Parakeet.txt) and [voice attribution](Packaging/Voice.txt).
@@ -83,17 +90,17 @@ This checkout uses the certificate fingerprint in the Git-ignored `.signing-iden
 
 Packaging verifies a separate bundle before swapping it into place. A successful replacement prints the path to the previous signed copy under `.build/Packages`. Keep the build and project on the same volume. Save any pending manual copies before quitting. Only run one version at a time.
 
-To roll back, quit 0.3.0 and open the preserved `build/0.2.0/Flow Local.app`. Older versions cannot manage the new history and voice files. Clear History and delete the voice profile first if you want to remove them before rollback. Older builds may discard newer preferences when saving their settings.
+To roll back, quit 0.4.0 and open the preserved `build/0.3.0/Flow Local.app`. Both versions support the same history and voice files. Changing versions leaves the system Globe key setting in place.
 
 For a separate rollback build from the previous source tag, use a worktree.
 
 ```sh
-git worktree add --detach .build/rollback-0.2.0 v0.2.0
-make -C .build/rollback-0.2.0 parakeet
-make -C .build/rollback-0.2.0 app SIGN_IDENTITY="$(cat .signing-identity)"
-open ".build/rollback-0.2.0/build/Flow Local.app"
+git worktree add --detach .build/rollback-0.3.0 v0.3.0
+make -C .build/rollback-0.3.0 parakeet voice
+make -C .build/rollback-0.3.0 app SIGN_IDENTITY="$(cat .signing-identity)"
+open ".build/rollback-0.3.0/build/Flow Local.app"
 ```
 
-Use `make test` for fast checks, `make speech-test` for Apple speech or `make check-models` after fetching both sets of models. To verify a specific app and exercise both engines with IP networking blocked for the test host, use `sh Tools/check-offline.sh "build/0.3.0/Flow Local.app"`. These tests use synthetic fixtures and never open the microphone. See [accuracy and reliability checks](BENCHMARKS.md) for measurements and limitations.
+Use `make test` for fast checks, `make speech-test` for Apple speech or `make check-models` after fetching both sets of models. To verify a specific app and exercise both engines with IP networking blocked for the test host, use `sh Tools/check-offline.sh "build/0.4.0/Flow Local.app"`. These tests use synthetic fixtures and never open the microphone. See [accuracy and reliability checks](BENCHMARKS.md) for measurements and limitations.
 
 To remove Flow Local, clear history and delete the voice profile if desired, quit from the waveform menu, remove access in Privacy & Security and move the bundle to the Trash. It installs no background service or login item.
