@@ -90,6 +90,8 @@ final class VoiceFilter {
     private let signature: [Float]
     private var original: [Float] = []
     private var pending: [Float] = []
+    private var comparison: [Float] = []
+    private var processedSamples = 0
     private var history: [Float] = []
     private var peakPower: Float = 0
     private var quietFrames = 0
@@ -117,12 +119,13 @@ final class VoiceFilter {
             let slice = Array(filtered[offset..<offset + count])
             let newUtterance = beginsAfterPause(original.prefix(count))
             if newUtterance {
+                result += try finishPhrase()
                 history.removeAll()
-                result += rejectPending()
             }
-            let inputEnergy = vDSP.sumOfSquares(original.prefix(count))
+            processedSamples += count
+            let raw = Array(original.prefix(count))
             original.removeFirst(count)
-            result += try check(slice, inputEnergy: inputEnergy, final: final && offset + count == filtered.count)
+            result += try check(slice, raw: raw, final: final && offset + count == filtered.count)
             offset += count
         }
         if final {
@@ -157,22 +160,21 @@ final class VoiceFilter {
         return try vDSP.dot(encoder.embedding(samples), signature)
     }
 
-    private func check(_ audio: [Float], inputEnergy: Float, final: Bool) throws -> [Float] {
+    private func check(_ audio: [Float], raw: [Float], final: Bool) throws -> [Float] {
         let energy = vDSP.sumOfSquares(audio)
+        let inputEnergy = vDSP.sumOfSquares(raw)
         // Strong attenuation means the separator heard the background. An
         // amplitude-normalizing ASR could otherwise amplify faint residue.
         guard energy > Float(audio.count) * 1e-9, energy > 0.006 * inputEnergy else {
+            let remaining = try finishPhrase()
             history.removeAll()
-            return rejectPending() + [Float](repeating: 0, count: audio.count)
+            return remaining + [Float](repeating: 0, count: audio.count)
         }
         pending += audio
+        comparison += raw
         let hop = VoiceSeparator.hop
         let score = try similarity(pending)
-        // A short release is the only chance to verify a brief reply. A
-        // stable foreground signal provides evidence in addition to the
-        // embedding. Keep the live opening stricter while more audio can arrive.
-        let shortReply = final && !matched && pending.count < 20_000 && energy > 0.04 * inputEnergy
-        let threshold: Float = shortReply ? 0.31 : (pending.count < 16_000 ? 0.43 : (pending.count < 32_000 ? 0.35 : 0.32))
+        let threshold: Float = pending.count < 16_000 ? 0.43 : (pending.count < 32_000 ? 0.35 : 0.32)
         if score >= threshold { return acceptPending() }
         if !history.isEmpty {
             // A short ending may contain only the end of a word. Use prior
@@ -181,23 +183,38 @@ final class VoiceFilter {
             let combined = try similarity(history + pending)
             if (score >= 0.10 || trailing) && combined >= 0.31 { return acceptPending() }
         }
+        if final { return try finishPhrase() }
         if pending.count >= hop * 3 - 256 {
             history.removeAll()
+            comparison.removeFirst(hop)
             pending.removeFirst(hop)
             return [Float](repeating: 0, count: hop)
         }
         return []
     }
 
+    /// A short reply may end before the normal verification window fills.
+    /// Require a strong foreground signal and corroborate it with a second
+    /// embedding taken before separation. Only separated audio can be emitted.
+    private func finishPhrase() throws -> [Float] {
+        guard processedSamples <= 22_400 || !history.isEmpty,
+              pending.count >= 3_200,
+              vDSP.sumOfSquares(pending) > 0.04 * vDSP.sumOfSquares(comparison) else { return rejectPending() }
+        let filtered = try similarity(pending)
+        let input = try similarity(comparison)
+        if filtered >= 0.20, (filtered + input) * 0.5 >= 0.30 { return acceptPending() }
+        return rejectPending()
+    }
+
     private func acceptPending() -> [Float] {
         matched = true
         history = Array((history + pending).suffix(VoiceSeparator.hop * 2))
-        defer { pending = [] }
+        defer { pending = []; comparison = [] }
         return pending
     }
 
     private func rejectPending() -> [Float] {
-        defer { pending = [] }
+        defer { pending = []; comparison = [] }
         return [Float](repeating: 0, count: pending.count)
     }
 }

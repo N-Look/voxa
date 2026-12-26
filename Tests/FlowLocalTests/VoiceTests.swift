@@ -1,6 +1,5 @@
 import Accelerate
 import AVFoundation
-import CryptoKit
 import XCTest
 @testable import FlowLocal
 
@@ -111,6 +110,68 @@ final class VoiceTests: XCTestCase {
         let quiet = try silent.push([Float](repeating: 0, count: 36_513), final: true)
         XCTAssertFalse(silent.matched)
         XCTAssertTrue(quiet.allSatisfy { $0 == 0 })
+    }
+
+    @MainActor
+    func testVoiceChangeAcrossPauseNeedsANewMatch() async throws {
+        try requireModels()
+        let root = try folder()
+        let models = try VoiceModels(directory: Self.models)
+        let enrollment = try samples(synthesize(root, "example", "Samantha", Self.sample))
+        let profile = try models.enroll(Array(enrollment.prefix(128_000)))
+        let own = try samples(synthesize(root, "target", "Samantha", "Send the report tomorrow morning."))
+        let other = try samples(synthesize(root, "other", "Daniel", "The purple giraffe is riding a bicycle."))
+        for pause in [8_320, 16_900] {
+            let input = own + [Float](repeating: 0, count: pause) + other
+            let filter = try VoiceFilter(models: models, profile: profile)
+            var result: [Float] = []
+            for i in stride(from: 0, to: input.count, by: 1_024) {
+                result += try filter.push(Array(input[i..<min(i + 1_024, input.count)]))
+            }
+            result += try filter.push([], final: true)
+            XCTAssertTrue(filter.matched)
+            XCTAssertEqual(result.count, input.count)
+            XCTAssertGreaterThan(vDSP.sumOfSquares(result.prefix(own.count)), 0.1)
+            XCTAssertLessThan(vDSP.sumOfSquares(result.suffix(other.count)), 0.0001)
+            let single = try VoiceFilter(models: models, profile: profile)
+            let all = try single.push(input, final: true)
+            XCTAssertLessThan(zip(all, result).lazy.map { abs($0 - $1) }.max() ?? 0, 0.0001)
+        }
+    }
+
+    @MainActor
+    func testFilteredPreviewAndReleaseInRealTime() async throws {
+        try requireModels()
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["FLOW_LATENCY_TEST"] == "1")
+        let root = try folder()
+        let service = VoiceService(directory: Self.models, vault: VoiceVault(directory: root, keys: TemporaryKey()))
+        let enrollment = try samples(synthesize(root, "example", "Samantha", Self.sample))
+        let profile = try await service.enroll(Array(enrollment.prefix(128_000)))
+        let target = try synthesize(root, "request", "Samantha", Self.request, rate: 48_000)
+        let background = try synthesize(root, "other", "Daniel",
+            "The purple giraffe ate yellow bananas near the ocean while the train was passing by.", rate: 48_000)
+        let combined = try blend(target, background, in: root)
+        try await ParakeetService.shared.prepare(at: ParakeetTests.directory)
+        let start = ContinuousClock.now
+        var release = start
+        var first: Duration?
+        var previews = 0
+        let final = try await LocalSpeech.transcribeFixture(combined, engine: .parakeet, review: true,
+            voice: profile, voiceService: service, onRelease: { release = .now }) { text in
+                first = first ?? start.duration(to: .now)
+                previews += 1
+                XCTAssertTrue(Set(RecognitionBenchmark.words(text))
+                    .isDisjoint(with: ["purple", "giraffe", "bananas", "ocean", "train"]))
+            }
+        let latency = release.duration(to: .now)
+        let initial = try XCTUnwrap(first)
+        let errors = RecognitionBenchmark.distance(RecognitionBenchmark.words(Self.request),
+                                                    RecognitionBenchmark.words(final))
+        print("VOICE live preview=\(initial) updates=\(previews) release=\(latency) wordErrors=\(errors)")
+        XCTAssertLessThan(initial, .seconds(3.5))
+        XCTAssertGreaterThan(previews, 1)
+        XCTAssertLessThan(latency, .seconds(2))
+        XCTAssertLessThanOrEqual(errors, 1)
     }
 
     @MainActor
