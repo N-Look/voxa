@@ -26,7 +26,7 @@ final class PreviewPanel {
         set {
             start.isEnabled = newValue
             start.toolTip = newValue ? "Start hands-free dictation" : nil
-            start.setAccessibilityLabel(newValue ? "Start hands-free dictation" : "Flow Local unavailable")
+            start.setAccessibilityLabel(newValue ? "Start hands-free dictation" : "Voxa unavailable")
             if mode == .idle { actionPanel.ignoresMouseEvents = !newValue }
         }
     }
@@ -270,7 +270,7 @@ private final class PillButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         let hover = hovered && isEnabled
-        let accent = isHighlighted ? NSColor.white : hover ? Surface.highlight : Surface.mint
+        let accent = isHighlighted ? NSColor.white : hover ? Surface.highlight : Surface.azure
         switch purpose {
         case .start:
             let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 9, yRadius: 9)
@@ -281,12 +281,26 @@ private final class PillButton: NSButton {
             outline.stroke()
             if isEnabled {
                 accent.setFill()
-                let heights = hover ? [5, 9, 13, 8, 5] : [4, 7, 10, 6, 4]
+                // At rest the three ascending bars end in Voxa’s insertion cursor.
+                let heights: [CGFloat] = hover ? [5, 9, 12] : [4, 7, 10]
                 for (i, h) in heights.enumerated() {
-                    let bar = NSRect(x: bounds.midX + CGFloat(i - 2) * 4 - 1,
-                                     y: bounds.midY - CGFloat(h) / 2, width: 2, height: CGFloat(h))
-                    NSBezierPath(roundedRect: bar, xRadius: 1, yRadius: 1).fill()
+                    let bar = NSRect(x: bounds.midX - 8.5 + CGFloat(i) * 4,
+                                     y: bounds.midY - h / 2, width: 2.5, height: h)
+                    NSBezierPath(roundedRect: bar, xRadius: 1.25, yRadius: 1.25).fill()
                 }
+                let x = bounds.midX + 6
+                let extent: CGFloat = hover ? 6 : 5
+                let cursor = NSBezierPath()
+                cursor.lineWidth = 1.5
+                cursor.lineCapStyle = .round
+                cursor.move(to: NSPoint(x: x, y: bounds.midY - extent))
+                cursor.line(to: NSPoint(x: x, y: bounds.midY + extent))
+                for y in [bounds.midY - extent, bounds.midY + extent] {
+                    cursor.move(to: NSPoint(x: x - 1.5, y: y))
+                    cursor.line(to: NSPoint(x: x + 1.5, y: y))
+                }
+                accent.setStroke()
+                cursor.stroke()
             } else {
                 NSColor.systemOrange.setFill()
                 NSBezierPath(ovalIn: bounds.insetBy(dx: (bounds.width - 6) / 2, dy: (bounds.height - 6) / 2)).fill()
@@ -311,8 +325,8 @@ private final class PillButton: NSButton {
 }
 
 class Surface: NSView {
-    static let mint = NSColor(srgbRed: 0.40, green: 0.94, blue: 0.78, alpha: 1)
-    static let highlight = NSColor(srgbRed: 0.62, green: 1, blue: 0.88, alpha: 1)
+    static let azure = NSColor(srgbRed: 0.46, green: 0.73, blue: 1, alpha: 1)
+    static let highlight = NSColor(srgbRed: 0.70, green: 0.86, blue: 1, alpha: 1)
     override var isFlipped: Bool { true }
 
     static func backdrop(hovered: Bool = false) -> NSColor {
@@ -427,7 +441,7 @@ private final class MicrophoneView: Surface {
             label.draw(at: NSPoint(x: start + 45, y: (bounds.midY - size.height / 2).rounded()),
                        withAttributes: attrs)
         }
-        (active ? Self.mint : NSColor.lightGray).setFill()
+        (active ? Self.azure : NSColor.lightGray).setFill()
         let count = showsFinish ? Self.barCount : 9
         let center = count / 2
         for (i, amplitude) in samples.suffix(count).enumerated() {

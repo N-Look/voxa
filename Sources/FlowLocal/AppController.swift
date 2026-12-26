@@ -421,7 +421,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         }
         guard !busy, accessibility, bound else { return }
         testNextHold = true
-        showNotice("Click a text field. Hold or double-tap " + shortcut.label + " to try “Flow Local test” without the mic.")
+        showNotice("Start with " + shortcut.label + ". Click a field before finishing to paste “Voxa test” without the mic.")
         sampleTimer = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(60)) } catch { return }
             self?.disarmTest()
@@ -499,13 +499,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
 
     private func updateIcon() {
         panel.isReady = ready && !sleeping
-        let symbol = busy || voice.phase == .recording ? "waveform.circle.fill" :
-            (coordinator.uninserted.isEmpty ? "waveform" : "waveform.badge.exclamationmark")
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Flow Local")
-            ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: "Flow Local")
-        image?.isTemplate = true
-        item.button?.image = image
-        item.button?.toolTip = ready ? "Hold \(shortcut.label) to speak or double-tap for hands-free" : "Flow Local · Set up dictation"
+        let recording = busy || voice.phase == .recording
+        if recording || !coordinator.uninserted.isEmpty {
+            let symbol = recording ? "waveform.circle.fill" : "waveform.badge.exclamationmark"
+            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Voxa")
+            image?.isTemplate = true
+            item.button?.image = image ?? VoxaMark.menuImage
+        } else {
+            item.button?.image = VoxaMark.menuImage
+        }
+        item.button?.toolTip = ready ? "Hold \(shortcut.label) to speak or double-tap for hands-free" : "Voxa · Set up dictation"
     }
 
     @objc func showSettings() { openSettings() }
@@ -518,7 +521,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             let content = NSHostingController(rootView: SettingsView(app: self))
             let window = NSWindow(contentViewController: content)
             window.delegate = self
-            window.title = "Flow Local"
+            window.title = "Voxa"
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.styleMask = [.titled, .closable, .fullSizeContentView]
@@ -588,7 +591,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             (history.enabled ? "Dictation History…" : "Dictation History (Paused)…")
         _ = add(historyTitle, #selector(showHistory))
         _ = add("Settings…", #selector(showSettings), key: ",")
-        _ = add("Quit Flow Local", #selector(quit), key: "q")
+        _ = add("Quit Voxa", #selector(quit), key: "q")
     }
 
     @objc private func stopListening() {
@@ -706,7 +709,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
 /// Exercise the same press, release and target checks without opening the mic.
 @MainActor
 final class PasteSample: SpeechSession {
-    let settledText = "Flow Local test"
+    let settledText = "Voxa test"
     func start(onText: @escaping (String) -> Void, onLevel: @escaping (Float) -> Void,
                onFailure: @escaping (String) -> Void) async throws {
         onText(settledText)

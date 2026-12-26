@@ -3,7 +3,7 @@
 # This is an opt-in developer check. It never starts the app or opens the mic.
 set -eu
 cd "$(dirname "$0")/.."
-app=${1:-"build/Flow Local.app"}
+app=${1:-"build/Voxa.app"}
 test -x /usr/bin/sandbox-exec || { echo 'This check needs macOS sandbox-exec.' >&2; exit 1; }
 codesign --verify --deep --strict "$app"
 model="$app/Contents/Resources/Parakeet"

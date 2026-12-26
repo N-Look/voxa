@@ -45,7 +45,7 @@ final class PreviewTests: XCTestCase {
         XCTAssertEqual(idle.level, .floating)
         XCTAssertTrue(idle.ignoresMouseEvents)
         XCTAssertFalse(start.isEnabled)
-        XCTAssertEqual(start.accessibilityLabel(), "Flow Local unavailable")
+        XCTAssertEqual(start.accessibilityLabel(), "Voxa unavailable")
         preview.isReady = true
         XCTAssertFalse(idle.ignoresMouseEvents)
         XCTAssertTrue(start.acceptsFirstMouse(for: nil))

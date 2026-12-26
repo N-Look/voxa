@@ -91,7 +91,7 @@ final class HoldCoordinatorTests: XCTestCase {
             default:
                 try await rig.release(speech)
                 let responses = ["Um, please review Tuesday, actually no, Thursday.", "Copy only.",
-                                 "Flow Local test", "", "", "Remove this. Scratch that.", "Private."]
+                                 "Voxa test", "", "", "Remove this. Scratch that.", "Private."]
                 try await speech.finish(responses[index])
             }
             try await waitFor { !rig.holds.busy }

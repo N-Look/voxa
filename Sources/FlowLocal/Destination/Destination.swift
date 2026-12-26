@@ -51,7 +51,7 @@ final class Destination {
 
     static func capture(front: NSRunningApplication? = NSWorkspace.shared.frontmostApplication) -> Capture {
         guard !secureInput else { return Capture("Secure input is active.", blocksHistory: true) }
-        guard isTrusted else { return Capture("Enable Accessibility for Flow Local to paste.") }
+        guard isTrusted else { return Capture("Enable Accessibility for Voxa to paste.") }
         guard let front, front.processIdentifier > 0, front.processIdentifier != getpid()
         else { return Capture("Click a text field before finishing.") }
 

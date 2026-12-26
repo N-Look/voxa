@@ -18,7 +18,7 @@ struct VocabularyPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(words ? "Teach Flow Local the spelling of a name or a term it often mishears."
+            Text(words ? "Teach Voxa the spelling of a name or a term it often mishears."
                        : "Turn a short spoken cue into a saved reply, address or prompt.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if app.settings.cleanup == .verbatim {

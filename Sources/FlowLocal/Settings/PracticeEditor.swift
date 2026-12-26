@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Only the dedicated practice field may receive text within Flow Local.
+/// Only the dedicated practice field may receive text within Voxa.
 /// This works before Accessibility is granted, without simulating keystrokes.
 @MainActor
 enum EditorTarget: InsertionTarget {

@@ -1,4 +1,4 @@
-Flow Local uses the English Parakeet TDT 0.6B v2 speech model from NVIDIA.
+Voxa uses the English Parakeet TDT 0.6B v2 speech model from NVIDIA.
 https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2
 
 Core ML conversion and quantization by Fluid Inference

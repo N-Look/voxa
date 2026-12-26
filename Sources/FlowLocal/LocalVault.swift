@@ -12,9 +12,9 @@ enum LocalVaultError: Error { case storage }
 /// Separate non-synchronizing items let either feature be erased independently.
 struct FlowKeychainKey: LocalKeyStore {
     static let voice = FlowKeychainKey(service: "local.flowclone.FlowLocal.voice",
-                                       account: "local-profile-v1", label: "Flow Local · My Voice")
+                                       account: "local-profile-v1", label: "Voxa · My Voice")
     static let history = FlowKeychainKey(service: "local.flowclone.FlowLocal.history",
-                                         account: "local-history-v1", label: "Flow Local · History")
+                                         account: "local-history-v1", label: "Voxa · History")
     private let service: String
     private let account: String
     private let label: String

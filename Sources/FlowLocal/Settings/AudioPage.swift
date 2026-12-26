@@ -14,7 +14,7 @@ struct AudioPage: View {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(spacing: 0) {
                     SettingRow("Microphone", detail: inputMissing ? "Reconnect this input or choose another." :
-                                "Applies only to Flow Local.") {
+                                "Applies only to Voxa.") {
                         Picker("Microphone", selection: $app.microphoneUID) {
                             Text("System default").tag("")
                             if inputMissing { Text("Disconnected").tag(app.microphoneUID) }
@@ -61,8 +61,8 @@ struct AudioPage: View {
                         if app.accessibility && app.bound {
                             Divider()
                             SettingRow("Test paste", detail: app.testNextHold
-                                       ? "Focus a blank field and use your shortcut within one minute."
-                                       : "Insert “Flow Local test” once with your microphone off.") {
+                                       ? "Start within one minute. Click in a blank field before you finish."
+                                       : "Insert “Voxa test” once with your microphone off.") {
                                 Button(app.testNextHold ? "Cancel Test" : "Test Paste", action: app.toggleTest)
                                     .disabled(app.busy)
                             }
@@ -73,7 +73,7 @@ struct AudioPage: View {
                            detail: "Copy original or cleaned text from the menu. These temporary copies clear on lock or quit. Manage the 7-day log in History.") {
                     Toggle("Quick copy", isOn: $app.settings.recoverLast).flowSwitch()
                 }.flowGroup()
-                Text("Audio stays on this Mac. Flow Local saves preferences, dictionary entries and snippets. History and My Voice are encrypted separately. No recordings are saved.")
+                Text("Audio stays on this Mac. Voxa saves preferences, dictionary entries and snippets. History and My Voice are encrypted separately. No recordings are saved.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(.horizontal, 1)
         }

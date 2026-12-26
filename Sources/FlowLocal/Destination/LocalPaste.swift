@@ -95,7 +95,7 @@ enum LocalPaste {
         }
         guard !Task.isCancelled, validate() else { return .refused }
         guard CGPreflightPostEventAccess() else {
-            return .blocked("Enable Accessibility for Flow Local to paste.")
+            return .blocked("Enable Accessibility for Voxa to paste.")
         }
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)

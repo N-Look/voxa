@@ -284,7 +284,7 @@ final class HoldCoordinator<Target: InsertionTarget> {
         if let reason {
             nextNotice = reason + " Copy from the menu bar."
         } else {
-            nextNotice = "Copy your dictation from the Flow Local menu."
+            nextNotice = "Copy your dictation from the Voxa menu."
         }
     }
 }

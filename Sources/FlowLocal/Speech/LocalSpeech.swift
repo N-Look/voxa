@@ -21,7 +21,7 @@ enum SpeechFailure: LocalizedError {
         switch self {
         case .unavailable: "On-device English recognition is unavailable."
         case .microphone: "Check microphone access and the selected input device."
-        case .missingInput: "Selected microphone unavailable. Choose another input in Flow Local."
+        case .missingInput: "Selected microphone unavailable. Choose another input in Voxa."
         case .audio: "The microphone or audio format changed."
         case .overrun: "Dictation fell behind. Check the available text."
         case .interrupted: "Local speech recognition stopped unexpectedly."

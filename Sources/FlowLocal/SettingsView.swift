@@ -20,8 +20,8 @@ enum SettingsPage: String, CaseIterable {
 extension Color {
     static let flowAccent = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.37, green: 0.83, blue: 0.70, alpha: 1)
-            : NSColor(srgbRed: 0.04, green: 0.43, blue: 0.35, alpha: 1)
+            ? NSColor(srgbRed: 0.48, green: 0.74, blue: 1, alpha: 1)
+            : NSColor(srgbRed: 0.06, green: 0.30, blue: 0.72, alpha: 1)
     })
     static let surface = Color(nsColor: .controlBackgroundColor)
 }
@@ -88,7 +88,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 38, height: 38)
-                Text("Flow Local").font(.system(size: 17, weight: .semibold))
+                Text("Voxa").font(.system(size: 19, weight: .bold)).tracking(-0.45)
             }
             .padding(.horizontal, 4)
             .padding(.bottom, 19)
@@ -264,10 +264,12 @@ private struct ShortcutBanner: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            LinearGradient(colors: [Color(red: 0.07, green: 0.15, blue: 0.16),
-                                    Color(red: 0.09, green: 0.25, blue: 0.24)],
+            LinearGradient(colors: [Color(red: 0.09, green: 0.18, blue: 0.34),
+                                    Color(red: 0.03, green: 0.07, blue: 0.16)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             Canvas { context, size in
+                let ink = Gradient(colors: [Color(red: 0.57, green: 0.79, blue: 1),
+                                            Color(red: 0.13, green: 0.41, blue: 1)])
                 for index in 0..<43 {
                     let t = CGFloat(index) / 42
                     let envelope = exp(-pow((t - 0.56) / 0.35, 2))
@@ -275,8 +277,10 @@ private struct ShortcutBanner: View {
                     let height = 3.5 + envelope * (11 + signal * 61)
                     let rect = CGRect(x: size.width - 205 + CGFloat(index) * 5,
                                       y: (size.height - height) / 2, width: 3.5, height: height)
-                    let ink = Color(red: 0.46, green: 0.98, blue: 0.8).opacity(Double(0.16 + 0.8 * envelope))
-                    context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(ink))
+                    context.opacity = Double(0.22 + 0.78 * envelope)
+                    context.fill(Path(roundedRect: rect, cornerRadius: 2),
+                                 with: .linearGradient(ink, startPoint: rect.origin,
+                                                       endPoint: CGPoint(x: rect.minX, y: rect.maxY)))
                 }
             }
             .accessibilityHidden(true)
@@ -290,7 +294,7 @@ private struct ShortcutBanner: View {
                             .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.27)))
                     }
                 }
-                Text("Release to paste. In hands-free, tap again or click ✓.\nPress Esc to cancel.").font(.system(size: 12))
+                Text("Click where you want the text before you finish.\nRelease, tap again or click ✓ to paste. Esc cancels.").font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.78))
             }
             .foregroundStyle(.white)

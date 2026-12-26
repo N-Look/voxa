@@ -35,7 +35,7 @@ func checkDestination() throws -> Bool {
     let path = destination.resolvingSymlinksInPath().path
     let running = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
     if running.contains(where: { $0.bundleURL?.resolvingSymlinksInPath().path == path && !$0.isTerminated }) {
-        throw PackagingError("Quit Flow Local before replacing it, or use APP to build a separate copy.")
+        throw PackagingError("Quit Voxa before replacing it, or use APP to build a separate copy.")
     }
     if files.fileExists(atPath: destination.appendingPathComponent("Contents/Resources/Parakeet").path),
        !files.fileExists(atPath: ".build/Models/Parakeet") {
@@ -51,7 +51,7 @@ func checkDestination() throws -> Bool {
 func assemble() throws {
     let replacing = try checkDestination()
     let workspace = URL(fileURLWithPath: ".build/Packages").appendingPathComponent(UUID().uuidString)
-    let staged = workspace.appendingPathComponent("Flow Local.app")
+    let staged = workspace.appendingPathComponent("Voxa.app")
     let contents = staged.appendingPathComponent("Contents")
     let macOS = contents.appendingPathComponent("MacOS")
     let resources = contents.appendingPathComponent("Resources")

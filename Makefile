@@ -1,4 +1,4 @@
-APP := build/Flow Local.app
+APP := build/Voxa.app
 SIGN_IDENTITY ?= $(if $(wildcard .signing-identity),$(shell cat .signing-identity),-)
 .PHONY: app run test speech-test parakeet voice check-models
 
