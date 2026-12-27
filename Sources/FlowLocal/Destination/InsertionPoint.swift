@@ -25,6 +25,17 @@ struct InsertionPoint: Equatable {
         )
     }
 
+    /// An empty rich-text box counts a placeholder newline that disappears with the first text.
+    func isReached(by actual: InsertionPoint?) -> Bool {
+        guard let actual, actual.range == range else { return false }
+        return actual.documentLength == documentLength || actual.documentLength == documentLength - 1
+    }
+
+    static func singleLine(_ text: String) -> String {
+        text.split { $0.isNewline || $0 == "\t" }.map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
     /// Do not infer a new location from whatever cursor the user moved to.
     mutating func rebase(sameField: Bool, from original: Self, to inserted: Self?) {
         guard sameField, self == original, let inserted else { return }

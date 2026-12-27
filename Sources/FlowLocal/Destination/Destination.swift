@@ -17,22 +17,28 @@ final class Destination {
     private let pid: pid_t
     private let window: AXUIElement
     private let field: AXUIElement
+    /// False when the app names only its window or a container, not the text field.
+    private let exact: Bool
     private let route: Route
-    private var selection: NSRange?
-    private var point: InsertionPoint?
+    /// Each line pasted into a spreadsheet's cell grid would fill another cell.
+    private let grid: Bool
+    var selection: NSRange?
+    var point: InsertionPoint?
     private var attempted = false
-    private var inserted: InsertionPoint?
-    private var insertedRange: NSRange?
+    var inserted: InsertionPoint?
+    var insertedRange: NSRange?
     private var replacement: String?
     var anotherHold: () -> Bool = { false }
     var adaptToSentence = false
 
-    private init(pid: pid_t, window: AXUIElement, field: AXUIElement, route: Route,
+    init(pid: pid_t, window: AXUIElement, field: AXUIElement, exact: Bool, route: Route, grid: Bool,
                  selection: NSRange?, point: InsertionPoint?) {
         self.pid = pid
         self.window = window
         self.field = field
+        self.exact = exact
         self.route = route
+        self.grid = grid
         self.selection = selection
         self.point = point
     }
@@ -54,20 +60,20 @@ final class Destination {
         guard isTrusted else { return Capture("Enable Accessibility for Voxa to paste.") }
         guard let front, front.processIdentifier > 0, front.processIdentifier != getpid()
         else { return Capture("Click a text field before finishing.") }
+        guard !remoteScreens.contains(front.bundleIdentifier ?? "") else {
+            return Capture("Voxa can’t paste into a remote screen.", blocksHistory: true)
+        }
 
         let pid = front.processIdentifier
-        let isCodex = front.bundleIdentifier == "com.openai.codex"
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
         let focused = app.element(kAXFocusedUIElementAttribute)
             ?? AXUIElementCreateSystemWide().element(kAXFocusedUIElementAttribute)
         let host = app.element(kAXFocusedWindowAttribute) ?? focused?.element(kAXWindowAttribute)
         guard let window = host else { return Capture("Couldn’t identify the active window.") }
-        // Some Codex builds expose the composer only as the focused web view.
-        // Keep its window identity even if the text range isn't exposed.
-        guard let field = focused ?? (isCodex ? window : nil) else {
-            return Capture("No focused text field.")
-        }
+        // Chrome, Electron and other custom editors often report no focused field.
+        // Keep the window's identity and let the app route Command-V to its cursor.
+        let field = focused ?? window
         AXUIElementSetMessagingTimeout(field, 0.2)
         var owner: pid_t = 0
         guard AXUIElementGetPid(field, &owner) == .success, owner == pid else {
@@ -85,40 +91,52 @@ final class Destination {
             return Capture("Couldn’t verify the focused control.", blocksHistory: true)
         }
         let enabled = try? field.attribute(kAXEnabledAttribute)
-        guard accepts(role: role, subrole: subrole, enabled: enabled, codex: isCodex) else {
+        guard accepts(role: role, subrole: subrole, enabled: enabled) else {
             return Capture("The focused control can’t receive dictation.", blocksHistory: true)
         }
 
-        let selection = field.selectedRange
-        if field.hasMultipleSelections { return Capture("Select only one insertion point.") }
+        // A container's range describes the page, not the insertion point.
+        let exact = textRoles.contains(role), grid = role == gridRole
+        let selection = exact ? field.selectedRange : nil
+        if exact, field.hasMultipleSelections { return Capture("Select only one insertion point.") }
         let point = selection.flatMap { field.point(for: $0) }
-        let route = route(isCodex: isCodex, canReplace: field.canSet(kAXSelectedTextAttribute),
+        let route = route(isWeb: field.isWebContent, canReplace: field.canSet(kAXSelectedTextAttribute),
                           hasExactPoint: point != nil)
         guard !secureInput, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
             return Capture("Focus changed while finishing.", blocksHistory: true)
         }
-        return Capture(Destination(pid: pid, window: window, field: field, route: route,
-                                   selection: selection, point: point))
+        return Capture(Destination(pid: pid, window: window, field: field, exact: exact, route: route,
+                                   grid: grid, selection: selection, point: point))
     }
 
-    nonisolated static func route(isCodex: Bool, canReplace: Bool, hasExactPoint: Bool) -> Route {
-        // A rich editor can advertise AXSelectedText yet ignore the write.
-        // Pasting into Codex runs the composer's normal input and undo handlers.
-        !isCodex && canReplace && hasExactPoint ? .direct : .paste
+    nonisolated static func route(isWeb: Bool, canReplace: Bool, hasExactPoint: Bool) -> Route {
+        // Web editors advertise AXSelectedText, but WebKit ignores the write.
+        // Pasting runs the page's normal input and undo handlers.
+        !isWeb && canReplace && hasExactPoint ? .direct : .paste
     }
 
-    nonisolated static func accepts(role: String, subrole: CFTypeRef?,
-                                    enabled: CFTypeRef? = nil, codex: Bool = false) -> Bool {
+    /// Chromium, WebKit and Gecko add DOM attributes to everything inside a page.
+    nonisolated static func isWeb(attributes: [String]) -> Bool { attributes.contains { $0.hasPrefix("AXDOM") } }
+
+    private nonisolated static let textRoles: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
+    private nonisolated static let containerRoles: Set<String> = [
+        "AXWebArea", "AXGroup", "AXScrollArea", "AXWindow", "AXApplication", "AXUnknown", gridRole
+    ]
+    private nonisolated static let gridRole = "AXLayoutArea" // Excel reports this for a selected cell.
+    /// Command-V would arrive before the text reached the other machine's clipboard.
+    private nonisolated static let remoteScreens: Set<String> = [
+        "com.apple.ScreenSharing", "com.apple.ScreenContinuity", "com.carriez.rustdesk", "com.microsoft.rdc.macos"
+    ]
+
+    /// Containers stand in for editors that don't expose their field. Buttons,
+    /// lists and other known controls can't take text.
+    nonisolated static func accepts(role: String, subrole: CFTypeRef?, enabled: CFTypeRef? = nil) -> Bool {
         if let enabled, enabled as? Bool != true { return false }
-        let text = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role)
-        let webContainer = codex && ["AXWebArea", "AXGroup", "AXScrollArea", "AXWindow",
-                                      "AXApplication", "AXUnknown"].contains(role)
-        guard text || webContainer else { return false }
+        guard textRoles.contains(role) || containerRoles.contains(role) else { return false }
         guard let subrole else { return true }
-        guard let name = subrole as? String,
-              !name.localizedCaseInsensitiveContains("secure"),
-              !name.localizedCaseInsensitiveContains("password") else { return false }
-        return codex || name == kAXUnknownSubrole || name == kAXSearchFieldSubrole
+        guard let name = subrole as? String else { return false }
+        return !name.localizedCaseInsensitiveContains("secure")
+            && !name.localizedCaseInsensitiveContains("password")
     }
 
     var screen: NSScreen? {
@@ -132,7 +150,15 @@ final class Destination {
     }
 
     private func sameField(as other: Destination) -> Bool {
-        pid == other.pid && CFEqual(window, other.window) && CFEqual(field, other.field)
+        pid == other.pid && Self.matches(window: window, field: field, exact: exact,
+                                         now: (other.window, other.field))
+    }
+
+    static func matches(window: AXUIElement, field: AXUIElement, exact: Bool,
+                        now: (window: AXUIElement, field: AXUIElement)) -> Bool {
+        // The first query can wake a browser's accessibility tree, so the
+        // window or page seen at release may resolve to its field a moment later.
+        CFEqual(window, now.window) && (!exact || CFEqual(field, now.field))
     }
 
     private func isCurrent() -> Bool {
@@ -143,10 +169,18 @@ final class Destination {
     }
 
     func rebase(after previous: Destination) {
-        guard !attempted, sameField(as: previous), selection == previous.selection,
-              point == previous.point, let end = previous.insertedRange else { return }
-        selection = end
-        point = previous.inserted
+        guard !attempted, previous.sameField(as: self) else { return }
+        let sameCaret = selection == previous.selection && point == previous.point
+        if let end = previous.insertedRange {
+            guard sameCaret else { return }
+            selection = end
+            point = previous.inserted
+        } else if !previous.exact || previous.selection == nil || sameCaret {
+            // That paste moved the caret but Voxa couldn't confirm where.
+            // The window and any known field are still checked.
+            selection = nil
+            point = nil
+        }
     }
 
     func insert(_ text: String) async -> InsertionResult {
@@ -154,6 +188,7 @@ final class Destination {
         attempted = true
         guard isCurrent() else { return .refused }
 
+        let text = grid ? InsertionPoint.singleLine(text) : text
         // Spacing uses only adjacent characters.
         let left = selection.flatMap { field.character(at: $0.location - 1, length: point?.documentLength) }
         let right = selection.flatMap { field.character(at: NSMaxRange($0), length: point?.documentLength) }
@@ -163,12 +198,12 @@ final class Destination {
         guard let replacement = InsertionPoint.spaced(text, left: left, right: right, beforeSpace: before,
                                                       adapt: adaptToSentence) else { return .refused }
         let end = point?.afterInserting(replacement)
-        if route == .paste {
+        if route == .paste || point == nil {
             let expectedRange = selection.map { NSRange(location: $0.location + replacement.utf16.count, length: 0) }
             return await LocalPaste.perform(replacement, pid: pid, validate: isCurrent, anotherHold: anotherHold) {
                 guard let expectedRange, let result = Self.capture().target,
                       self.sameField(as: result), result.selection == expectedRange,
-                      end == nil || result.point == end else { return false }
+                      end.map({ $0.isReached(by: result.point) }) ?? true else { return false }
                 self.inserted = result.point
                 self.insertedRange = expectedRange
                 self.replacement = replacement
@@ -269,6 +304,12 @@ private extension AXUIElement {
             return nil
         }
         return (value as! AXUIElement)
+    }
+
+    var isWebContent: Bool {
+        var names: CFArray?
+        guard AXUIElementCopyAttributeNames(self, &names) == .success else { return false }
+        return Destination.isWeb(attributes: names as? [String] ?? [])
     }
 
     func canSet(_ name: String) -> Bool {

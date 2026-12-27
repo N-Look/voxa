@@ -1,5 +1,13 @@
 # Speech and reliability checks
 
+## Voxa 0.5.4
+
+Pasting was tested by running Voxa’s capture and insertion code against separate test windows, each brought to the front in turn. In 0.5.3, Chrome and a clean VS Code profile were refused with “No focused text field.” WebKit accepted the direct write but no text appeared. With 0.5.4, both dictations reached the page or file in all three, one at a time and with up to three queued. A native text view also took both, and the clipboard was unchanged after the runs. A Chrome password field was refused. A WebKit window with no Paste command left the text for manual copy.
+
+An early 0.5.4 build checked an app’s cursor while that app was still waiting for the clipboard text. With a WebKit window that took 150 ms to handle Command-V, this stalled Voxa’s main thread for 3.3 seconds. Voxa now waits until the text has been read, and the longest stall in the same test stayed under 30 ms.
+
+Chrome read the clipboard even with no field selected, so Voxa counted it as pasted and kept no manual copy. Without a readable cursor, back-to-back dictations in Chrome and VS Code joined without a space. These checks used fixed text and did not record from the microphone or test Safari, Mail, Excel, Discord or Slack directly. Joining lines for an Excel cell and refusing remote desktop apps were not tried in those apps.
+
 ## Voxa 0.5.3
 
 Held and hands-free previews both measure 100 × 38 points. The hands-free waveform sits between two 34-point click targets. Offscreen checks verified that both targets move with the Dock, leave the editor focused and disappear on release. The final words stay in place without a finishing label. A simulated double click on × during an earlier queued paste discarded only the live take. The earlier text pasted once and the cancelled take produced no history entry or recovery copy.

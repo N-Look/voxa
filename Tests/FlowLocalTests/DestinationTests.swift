@@ -13,13 +13,14 @@ final class DestinationTests: XCTestCase {
         XCTAssertEqual(InsertionPoint.spaced("At three.", left: "y", right: "."), " At three.")
     }
 
-    func testFieldAllowlistRejectsSecureAndUnknownControls() {
+    func testFieldAllowlistRejectsSecureAndNonTextControls() {
         XCTAssertTrue(Destination.accepts(role: "AXTextArea", subrole: nil))
         XCTAssertTrue(Destination.accepts(role: "AXTextArea", subrole: nil, enabled: kCFBooleanTrue))
         XCTAssertFalse(Destination.accepts(role: "AXTextArea", subrole: nil, enabled: kCFBooleanFalse))
         XCTAssertTrue(Destination.accepts(role: "AXTextField", subrole: "AXSearchField" as CFString))
         XCTAssertFalse(Destination.accepts(role: "AXTextField", subrole: "AXSecureTextField" as CFString))
-        XCTAssertFalse(Destination.accepts(role: "AXTextArea", subrole: "CustomControl" as CFString))
+        XCTAssertTrue(Destination.accepts(role: "AXTextArea", subrole: "CustomControl" as CFString))
+        XCTAssertFalse(Destination.accepts(role: "AXTextArea", subrole: kCFBooleanTrue))
         XCTAssertFalse(Destination.accepts(role: "AXStaticText", subrole: nil))
     }
 
@@ -60,6 +61,25 @@ final class DestinationTests: XCTestCase {
         let after = try XCTUnwrap(before.afterInserting("🍏!"))
         XCTAssertEqual(after.range, NSRange(location: 5, length: 0))
         XCTAssertEqual(after.documentLength, 9)
+    }
+
+    func testEmptyRichTextPlaceholderDoesNotHideASuccessfulPaste() throws {
+        func point(_ location: Int, _ length: Int) throws -> InsertionPoint {
+            try XCTUnwrap(InsertionPoint(range: NSRange(location: location, length: 0), documentLength: length))
+        }
+        // "<p><br></p>" reads as one newline until text replaces it.
+        let expected = try XCTUnwrap(point(0, 1).afterInserting("hello there."))
+        XCTAssertTrue(expected.isReached(by: try point(12, 12)))
+        XCTAssertTrue(expected.isReached(by: try point(12, 13)))
+        XCTAssertFalse(expected.isReached(by: try point(0, 1)))
+        XCTAssertFalse(expected.isReached(by: try point(12, 14)))
+        XCTAssertFalse(expected.isReached(by: nil))
+    }
+
+    func testSpreadsheetCellGetsOneLine() {
+        XCTAssertEqual(InsertionPoint.singleLine("1. Call Bob.\n2. Email Ann.\n\n3.\tBook the room."),
+                       "1. Call Bob. 2. Email Ann. 3. Book the room.")
+        XCTAssertEqual(InsertionPoint.singleLine("Paid"), "Paid")
     }
 
     func testRebaseFollowsOnlySuccessfulInsertionsAtTheSameTarget() throws {

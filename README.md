@@ -11,7 +11,7 @@ Voxa is the new name for Flow Local. It keeps the same app identifier, signing r
 3. In **Dictation**, click the field under **Try it here**. Hold the shortcut shown on the page, speak when the bars turn blue, then release all the keys. The default is **Control + Shift + Space**. Existing choices are preserved.
 4. You can start speaking in one app and look through other windows while you talk. Click your destination before finishing. For example, double-tap Fn, browse your notes, click a spot in the Codex chat box, then tap Fn or click **✓**. Voxa uses the typing cursor or selected text in that field. Hovering alone leaves the destination unchanged.
 
-Voxa chooses the field once when you finish. Leave the selection there until the paste appears. If Voxa detects another change of field or selection during processing, it keeps the text for manual copy. If you spot a mistake, edit the pasted text in place and dictate again.
+Voxa chooses the field once when you finish. Leave the selection there until the paste appears. If Voxa detects another change of field or selection during processing, it keeps the text for manual copy. In Chrome and Electron apps it often sees only the window, so stay in the same field and tab until the text appears. If you spot a mistake, edit the pasted text in place and dictate again.
 
 ### Hands-free and sound
 
@@ -70,7 +70,9 @@ After a verified insertion, learning can check that insertion for up to 15 secon
 
 - For up to one minute, **Copy Last Dictation** retrieves the latest completed text. **Copy Original Before Cleanup** appears if formatting changed it. Disable **Quick copy** in **Audio & access**, or choose **Dismiss Last Copy Options**. These menu copies live in memory and clear on lock, sleep or quit. Manage the seven-day log separately in **History**.
 - Check the field before copying. If a paste is blocked or uncertain, the menu keeps a separate manual copy by time until copied, discarded or quit. A changed selection, unavailable clipboard, lost focus, locked screen or protected field can block insertion. Interrupted recordings are never retried automatically.
-- In Codex, focus the composer before finishing and release all modifiers. The app waits for the shortcut to clear before posting Command-V. If it cannot verify delivery, it does not repeat the paste. If macOS requests pasteboard access, allowing it lets Voxa preserve the clipboard. Try **Test Paste** again if that prompt interrupted insertion.
+- Chrome and Electron apps such as Codex, Discord and VS Code often don’t tell Voxa which field has the cursor. Voxa checks the app and window, then pastes at the app’s own cursor. If the app never reads the clipboard, the menu keeps the text. A browser or clipboard manager can read it even when no field is selected, and Voxa then counts it as pasted, so click into the field first. If text goes missing, use **Copy Last Dictation** or **History**. Voxa can’t read the text before the cursor there, so back-to-back dictations can join without a space.
+- Voxa won’t paste into Screen Sharing, iPhone Mirroring, RustDesk or Microsoft’s remote desktop app, because the paste could arrive before the text does. The text stays in the menu for manual copy and isn’t saved to History. In a selected Excel cell, lists and line breaks become one line so they don’t overwrite the cells below.
+- Release all modifiers when you finish. Voxa waits for the shortcut to clear before posting Command-V. If it cannot verify delivery, it does not repeat the paste. If macOS requests pasteboard access, allowing it lets Voxa preserve the clipboard. Try **Test Paste** again if that prompt interrupted insertion.
 - If another app uses the same shortcut, choose a different one. F5 or F6 may also require Fn. After permission changes, relaunch if macOS requests it.
 
 ## What stays on this Mac
@@ -81,7 +83,7 @@ Only the Fn option subscribes to modifier changes and, when already permitted, t
 
 While the overlay is visible, it checks pointer proximity to the bottom edge and uses existing Accessibility access to read the Dock’s position and size. It never reads the names of Dock items or records pointer positions. Without that access, the overlay uses the visible work area and stays behind the Dock.
 
-Accessibility checks the foreground app, window and control. Where supported, Voxa checks the selection and reads up to two characters on the left and one on the right for spacing. Optional correction learning also checks the bounded range described above. Native direct insertion leaves the clipboard alone. For Codex and fields without direct selection replacement, Voxa briefly places plain text on the current Mac’s clipboard, sends Command-V to the checked process and restores prior items unless the clipboard changed. Inaccessible, concealed, promised or very large clipboard data can prevent this. Manual copy replaces clipboard contents. Clipboard managers and destination apps may retain or sync text.
+Accessibility checks the foreground app, window and control. Where supported, Voxa checks the selection and reads up to two characters on the left and one on the right for spacing. Optional correction learning also checks the bounded range described above. Native direct insertion leaves the clipboard alone. For web pages, Electron apps such as Codex and VS Code, and fields without direct selection replacement, Voxa briefly places plain text on the current Mac’s clipboard, sends Command-V to the checked process and restores prior items unless the clipboard changed. Inaccessible, concealed, promised or very large clipboard data can prevent this. Manual copy replaces clipboard contents. Clipboard managers and destination apps may retain or sync text.
 
 ## Build and roll back
 
@@ -90,8 +92,8 @@ Use macOS 26 and Xcode 26 with Swift 6.2. There are no Swift package dependencie
 ```sh
 make parakeet       # Optional one-time download, about 464 MB
 make voice          # Optional one-time download for My Voice, about 95 MB unpacked
-make app APP="build/0.5.3/Voxa.app"
-open "build/0.5.3/Voxa.app" --args --settings
+make app APP="build/0.5.4/Voxa.app"
+open "build/0.5.4/Voxa.app" --args --settings
 ```
 
 A checkout without either download builds with Apple speech alone. Build commands verify SHA-256 hashes and cache models under `.build/Models`. The app bundles the verified weights and has no downloader. Parakeet uses the [Fluid Inference Core ML conversion](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml) of [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2). My Voice uses [VoxLock Core ML](https://huggingface.co/AuWhale/auwhale-voxlock-coreml) and [ECAPA-TDNN Core ML](https://huggingface.co/enzolabs/ecapa-tdnn-coreml). See [speech attribution](Packaging/Parakeet.txt) and [voice attribution](Packaging/Voice.txt).
@@ -100,17 +102,17 @@ This checkout uses the certificate fingerprint in the Git-ignored `.signing-iden
 
 Packaging verifies a separate bundle before swapping it into place. A successful replacement prints the path to the previous signed copy under `.build/Packages`. Keep the build and project on the same volume. Save any pending manual copies before quitting. Only run one version at a time.
 
-To roll back, quit 0.5.3 and open the preserved `build/0.5.2/Voxa.app`. Both versions support the same history and voice files. Changing versions leaves the system Globe key setting in place.
+To roll back, quit 0.5.4 and open the preserved `build/0.5.3/Voxa.app`. Both versions support the same history and voice files. Changing versions leaves the system Globe key setting in place.
 
 For a separate rollback build from the previous source tag, use a worktree.
 
 ```sh
-git worktree add --detach .build/rollback-0.5.2 v0.5.2
-make -C .build/rollback-0.5.2 parakeet voice
-make -C .build/rollback-0.5.2 app SIGN_IDENTITY="$(cat .signing-identity)"
-open ".build/rollback-0.5.2/build/Voxa.app"
+git worktree add --detach .build/rollback-0.5.3 v0.5.3
+make -C .build/rollback-0.5.3 parakeet voice
+make -C .build/rollback-0.5.3 app SIGN_IDENTITY="$(cat .signing-identity)"
+open ".build/rollback-0.5.3/build/Voxa.app"
 ```
 
-Use `make test` for fast checks, `make speech-test` for Apple speech or `make check-models` after fetching both sets of models. To verify a specific app and exercise both engines with IP networking blocked for the test host, use `sh Tools/check-offline.sh "build/0.5.3/Voxa.app"`. These tests use synthetic fixtures and never open the microphone. See [accuracy and reliability checks](BENCHMARKS.md) for measurements and limitations.
+Use `make test` for fast checks, `make speech-test` for Apple speech or `make check-models` after fetching both sets of models. To verify a specific app and exercise both engines with IP networking blocked for the test host, use `sh Tools/check-offline.sh "build/0.5.4/Voxa.app"`. These tests use synthetic fixtures and never open the microphone. See [accuracy and reliability checks](BENCHMARKS.md) for measurements and limitations.
 
 To remove Voxa, clear history and delete the voice profile if desired, quit from the waveform menu, remove access in Privacy & Security and move the bundle to the Trash. It installs no background service or login item.

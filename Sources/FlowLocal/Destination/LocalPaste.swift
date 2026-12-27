@@ -1,6 +1,19 @@
 import AppKit
 import Carbon.HIToolbox
 
+/// Supplies the text only when some app asks for it. If nobody asks, the paste wasn't taken.
+/// A browser or clipboard manager can also ask without inserting anything.
+private final class StagedText: NSObject, NSPasteboardItemDataProvider {
+    var text = ""
+    private(set) var readAt: ContinuousClock.Instant?
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+                    provideDataForType type: NSPasteboard.PasteboardType) {
+        if readAt == nil { readAt = .now }
+        item.setString(text, forType: type)
+    }
+}
+
 /// A private in-memory snapshot. Never replace unreadable, concealed or promised
 /// data, and never restore over a newer copy made by the user.
 @MainActor
@@ -9,6 +22,7 @@ final class ClipboardLease {
     private var original: [NSPasteboardItem] = []
     private var generation: Int
     private var owned = false
+    private let staged = StagedText()
     private static let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
 
     init?(_ board: NSPasteboard) {
@@ -35,7 +49,8 @@ final class ClipboardLease {
 
     func stage(_ text: String) -> Bool {
         let item = NSPasteboardItem()
-        guard !owned, item.setString(text, forType: .string),
+        staged.text = text
+        guard !owned, item.setDataProvider(staged, forTypes: [.string]),
               item.setData(Data(), forType: Self.transient),
               board.changeCount == generation else { return false }
         generation = board.prepareForNewContents(with: .currentHostOnly)
@@ -46,6 +61,9 @@ final class ClipboardLease {
     }
 
     var isCurrent: Bool { owned && generation == board.changeCount }
+    /// Whether any app has asked for the staged text yet.
+    var wasRead: Bool { readAt != nil }
+    var readAt: ContinuousClock.Instant? { staged.readAt }
 
     func restore() {
         guard isCurrent else { return }
@@ -115,13 +133,31 @@ enum LocalPaste {
         down.postToPid(pid)
         up.postToPid(pid)
 
-        // Editor processes service Paste asynchronously. For opaque fields
-        // allow time for consumption before restoring prior clipboard contents.
+        return await settle(lease, didPaste: didPaste)
+    }
+
+    /// Editor processes service Paste asynchronously. Allow time for them to
+    /// take the text before restoring prior clipboard contents.
+    static func settle(_ lease: ClipboardLease, didPaste: () -> Bool) async -> InsertionResult {
+        // Until the text is read, the app may be blocked waiting for Voxa to supply it.
+        // Querying its accessibility then would stall both, and can't find the text anyway.
         for delay in [50, 80, 120, 200] {
-            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .posted }
-            if didPaste() { return .inserted }
+            do { try await Task.sleep(for: .milliseconds(delay)) }
+            catch { return lease.wasRead ? .posted : .unverified }
+            if lease.wasRead, didPaste() { return .inserted }
             if !lease.isCurrent { return .unverified }
         }
-        return .posted
+        // A busy app can take longer to read the clipboard. Restoring it too
+        // early would paste whatever the user had copied before.
+        for _ in 0..<20 where !lease.wasRead {
+            do { try await Task.sleep(for: .milliseconds(100)) }
+            catch { return lease.wasRead ? .posted : .unverified }
+            if !lease.isCurrent { return .unverified }
+        }
+        guard let read = lease.readAt else { return .blocked("No text field took the paste.") }
+        // Leave room for a second read and for the editor to publish its caret.
+        do { try await Task.sleep(until: read + .milliseconds(150)) } catch { return .posted }
+        if didPaste() { return .inserted }
+        return lease.isCurrent ? .posted : .unverified
     }
 }

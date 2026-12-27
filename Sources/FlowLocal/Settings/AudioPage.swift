@@ -56,7 +56,7 @@ struct AudioPage: View {
                                        request: app.speech == .notDetermined, action: app.requestSpeech)
                         }
                         Divider()
-                        permission("Accessibility", detail: "Paste directly in other apps. Codex uses a temporary local clipboard paste.",
+                        permission("Accessibility", detail: "Insert text in other apps. Web pages, Electron apps and some other fields use a brief clipboard paste on this Mac.",
                                    allowed: app.accessibility, action: app.requestAccessibility)
                         if app.accessibility && app.bound {
                             Divider()
