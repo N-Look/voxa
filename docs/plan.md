@@ -4,15 +4,15 @@
 
 ## Implementation in 0.5.0
 
-Voxa keeps Flow Local’s storage and signing identity. You can move between apps while speaking. Releasing the key, tapping again in hands-free mode, clicking the checkmark or choosing Finish and Paste selects the focused text field and its writing style. The insertion still checks the captured destination before writing. See the [current guide](README.md).
+Voxa keeps Flow Local’s storage and signing identity. You can move between apps while speaking. Releasing the key, tapping again in hands-free mode, clicking the checkmark or choosing Finish and Paste selects the focused text field and its writing style. The insertion still checks the captured destination before writing. See the [current guide](guide.md).
 
 ## Implementation in 0.4.0
 
-The same shortcut now supports holding or double-tapping. A quick tap shows the control without starting capture. Double-tap for hands-free, then tap once or click the checkmark to finish. The small idle waveform is also a hands-free start button. The transcript stays read-only and click-through. Sound effects follow microphone activity. The idle indicator and sounds each have an independent switch under Dictation. See the [current guide](README.md) for Fn setup.
+The same shortcut now supports holding or double-tapping. A quick tap shows the control without starting capture. Double-tap for hands-free, then tap once or click the checkmark to finish. The small idle waveform is also a hands-free start button. The transcript stays read-only and click-through. Sound effects follow microphone activity. The idle indicator and sounds each have an independent switch under Dictation. See the [current guide](guide.md) for Fn setup.
 
 ## Implementation in 0.3.0
 
-The [current guide](README.md) supersedes the historical privacy and storage assumptions below. Fn / Globe is optional. Parakeet can recheck fast speech. The local dictionary can learn a spelling corrected twice in verified fields. My Voice uses an optional eight-second enrollment. History retains only the final text and time for seven days. Both features use separate encrypted files and local Keychain items. No audio recordings are saved.
+The [current guide](guide.md) supersedes the historical privacy and storage assumptions below. Fn / Globe is optional. Parakeet can recheck fast speech. The local dictionary can learn a spelling corrected twice in verified fields. My Voice uses an optional eight-second enrollment. History retains only the final text and time for seven days. Both features use separate encrypted files and local Keychain items. No audio recordings are saved.
 
 ## Implementation in 0.2.0
 
@@ -26,7 +26,7 @@ The newer build adds the following choices.
 - Hands-free mode is optional. A practice editor supports the same release, edit and resume workflow without sending anything to another app.
 - The most recent original and formatted text are recoverable in memory for one minute by default. You can turn this off. Failed or uncertain insertions remain separately available for manual copy until copied, discarded or quit.
 
-See the [current instructions](README.md) and [measured checks](BENCHMARKS.md) for shipped behaviour and what still needs testing with a real microphone.
+See the [current instructions](guide.md) and [measured checks](benchmarks.md) for shipped behaviour and what still needs testing with a real microphone.
 
 ## Original 0.1 plan
 

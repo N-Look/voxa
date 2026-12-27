@@ -1,6 +1,12 @@
 APP := build/Voxa.app
 SIGN_IDENTITY ?= $(if $(wildcard .signing-identity),$(shell cat .signing-identity),-)
-.PHONY: app run test speech-test parakeet voice check-models
+.PHONY: install app run test speech-test parakeet voice check-models
+.NOTPARALLEL:
+
+# Fetch the speech models, build, copy to Applications and open.
+install: APP := /Applications/Voxa.app
+install: parakeet voice app
+	open "$(APP)"
 
 app: build/AppIcon.icns
 	swift build -c release

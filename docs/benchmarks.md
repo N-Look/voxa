@@ -167,7 +167,7 @@ An Apple-only bundle also built without a model cache. The packaging check verif
 
 ## Reproduce
 
-Prepare a signed app as described in the [README](README.md). Set `APP` to the intended bundle, including the versioned directory when applicable. The default suite runs without downloading any recordings and skips the public-data benchmark until a corpus path is supplied.
+Prepare a signed app as described in the [developer notes](development.md). Set `APP` to the intended bundle, including the versioned directory when applicable. The default suite runs without downloading any recordings and skips the public-data benchmark until a corpus path is supplied.
 
 ```sh
 APP="build/Flow Local.app"
