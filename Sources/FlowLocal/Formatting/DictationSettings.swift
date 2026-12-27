@@ -90,6 +90,31 @@ struct SpokenRule: Equatable, Codable, Identifiable {
 /// Literal, Unicode-aware phrase matching. A single pass gives longer matches
 /// priority and prevents an expansion from triggering another replacement.
 struct Vocabulary {
+    struct FileRule: Decodable {
+        let spoken: String
+        let written: String
+        let skipQuoted: Bool?
+        // When present, match only an opening phrase followed by one of
+        // these words or by the end of the utterance.
+        let initialBefore: Set<String>?
+
+        static let local: [Self] = {
+            let url = URL.applicationSupportDirectory.appending(path: "local.flowclone.FlowLocal/Vocabulary.json")
+            guard let data = try? Data(contentsOf: url) else { return [] }
+            return (try? JSONDecoder().decode([Self].self, from: data)) ?? []
+        }()
+
+        func matches(_ range: Range<String.Index>, in text: String) -> Bool {
+            if skipQuoted == true, let previous = text[..<range.lowerBound].last,
+               "‘“\"'\u{0060}".contains(previous) { return false }
+            guard let initialBefore else { return true }
+            guard range.lowerBound == text.startIndex else { return false }
+            let rest = text[range.upperBound...].drop(while: \.isWhitespace)
+            let next = rest.prefix(while: \.isLetter).lowercased()
+            return rest.allSatisfy { ".,!?…".contains($0) } || initialBefore.contains(next)
+        }
+    }
+
     private static let spellings = [
         "API", "APIs", "ChatGPT", "Claude Code", "Codex", "Core ML", "CSS", "GitHub",
         "GitLab", "HTML", "HTTP", "HTTPS", "iOS", "iPadOS", "JavaScript", "JSON", "macOS",
@@ -108,19 +133,29 @@ struct Vocabulary {
     private let entries: [String: String]
     private let expression: NSRegularExpression?
     private let standalone: [String: String]
+    private let local: [String: FileRule]
 
-    init(_ settings: DictationSettings) {
+    init(_ settings: DictationSettings, fileRules: [FileRule] = FileRule.local) {
         var phrases: [String: String] = [:]
         if settings.developerVocabulary {
             for name in Self.spellings { phrases[SpokenRule.key(name)] = name }
             for (key, value) in Self.variants { phrases[key] = value }
         }
+        var overrides: [String: FileRule] = [:]
+        for rule in fileRules {
+            let key = SpokenRule.key(rule.spoken)
+            guard !key.isEmpty, !rule.written.isEmpty else { continue }
+            overrides[key] = rule
+            phrases[key] = rule.written
+        }
         var snippets: [String: String] = [:]
         for rule in settings.rules where !rule.key.isEmpty {
+            overrides.removeValue(forKey: rule.key)
             phrases[rule.key] = rule.written
             if rule.kind == .snippet { snippets[rule.key] = rule.written }
         }
         entries = phrases
+        local = overrides
         standalone = snippets
         let alternatives = phrases.keys.sorted { $0.count > $1.count }.map { key in
             NSRegularExpression.escapedPattern(for: key)
@@ -133,16 +168,25 @@ struct Vocabulary {
         )
     }
 
-    func expand(_ text: String) -> String {
+    func expand(_ text: String, lowercase: Bool = false) -> String {
         let cue = text.trimmingCharacters(in: CharacterSet(charactersIn: ".,!?…").union(.whitespacesAndNewlines))
         if let snippet = standalone[SpokenRule.key(cue)] { return snippet }
         guard let expression else { return text }
-        return text.replacingMatches(expression) { match in entries[SpokenRule.key(match)] ?? match }
+        return text.replacingMatches(expression) { match, range in
+            let key = SpokenRule.key(match)
+            guard let rule = local[key] else { return entries[key] ?? match }
+            guard let bounds = Range(range, in: text), rule.matches(bounds, in: text) else { return match }
+            return lowercase ? rule.written.lowercased() : rule.written
+        }
     }
 }
 
 extension String {
     func replacingMatches(_ regex: NSRegularExpression, with transform: (String) -> String) -> String {
+        replacingMatches(regex) { value, _ in transform(value) }
+    }
+
+    func replacingMatches(_ regex: NSRegularExpression, with transform: (String, NSRange) -> String) -> String {
         let source = self as NSString
         let matches = regex.matches(in: self, range: NSRange(location: 0, length: source.length))
         guard !matches.isEmpty else { return self }
@@ -150,7 +194,7 @@ extension String {
         var index = 0
         for match in matches {
             result += source.substring(with: NSRange(location: index, length: match.range.location - index))
-            result += transform(source.substring(with: match.range))
+            result += transform(source.substring(with: match.range), match.range)
             index = NSMaxRange(match.range)
         }
         result += source.substring(from: index)

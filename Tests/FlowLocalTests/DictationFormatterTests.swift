@@ -118,6 +118,26 @@ final class DictationFormatterTests: XCTestCase {
         XCTAssertNil(settings.validationError(for: settings.rules[0]))
     }
 
+    func testOptionalFileRulesRespectContextAndExplicitDictionary() throws {
+        let data = Data("""
+        [
+          {"spoken":"field notes","written":"Field Notes","skipQuoted":true},
+          {"spoken":"recap","written":"Quick summary","initialBefore":["of"]}
+        ]
+        """.utf8)
+        let rules = try JSONDecoder().decode([Vocabulary.FileRule].self, from: data)
+        var settings = DictationSettings()
+        settings.developerVocabulary = false
+        XCTAssertEqual(Vocabulary(settings, fileRules: []).expand("recap of field notes"), "recap of field notes")
+        let words = Vocabulary(settings, fileRules: rules)
+        XCTAssertEqual(words.expand("Recap of field notes."), "Quick summary of Field Notes.")
+        XCTAssertEqual(words.expand("Recap.", lowercase: true), "quick summary.")
+        XCTAssertEqual(words.expand("Recap the “field notes”."), "Recap the “field notes”.")
+        XCTAssertEqual(words.expand("A recap of today."), "A recap of today.")
+        settings.rules = [.init(kind: .word, spoken: "recap", written: "RecapPro")]
+        XCTAssertEqual(Vocabulary(settings, fileRules: rules).expand("my recap", lowercase: true), "my RecapPro")
+    }
+
     func testStyleAndLiteralMode() {
         var settings = DictationSettings()
         settings.cleanup = .light

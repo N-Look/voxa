@@ -48,7 +48,7 @@ struct DictationFormatter {
             text.removeLast()
         }
         if settings.style == .lowercase { text = text.lowercased() }
-        return vocabulary.expand(text)
+        return vocabulary.expand(text, lowercase: settings.style == .lowercase)
     }
 
     private static let hesitation = try! NSRegularExpression(
