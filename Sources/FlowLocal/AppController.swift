@@ -68,7 +68,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     @Published private(set) var shortcut = Shortcut(rawValue: UserDefaults.standard.string(forKey: "shortcut") ?? "") ?? .controlShiftSpace
     @Published private(set) var bound = false
     @Published private(set) var shortcutError: String?
-    @Published private(set) var needsFnPermission = false
+    private let recorder = ShortcutRecorder()
+    @Published private(set) var recordingShortcut: ShortcutTarget?
+    @Published private(set) var permissionRequest: (target: ShortcutTarget, choice: Shortcut)?
+    @Published private(set) var handsFreeShortcut = Shortcut(rawValue: UserDefaults.standard.string(forKey: "handsFreeShortcut") ?? "") ?? .handsFree
     @Published private(set) var handsFreeEnabled = false
     @Published private(set) var handsFreeError: String?
     @Published var soundEffects = UserDefaults.standard.object(forKey: "soundEffects") as? Bool ?? true {
@@ -117,7 +120,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
                 if self.settings.observe(change) != nil { self.showNotice("Saved a spelling in Dictionary.") }
             }
         }
-        chooseShortcut(shortcut)
+        chooseShortcut(shortcut, for: .dictation)
         if UserDefaults.standard.bool(forKey: "handsFree") { allowHandsFree(true) }
         observeInterruptions()
         restoreIdle()
@@ -139,7 +142,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         escape.onPress = { [weak self] in self?.gesture.cancel() }
         chordEscape.onPress = escape.onPress
         panel.onStartHandsFree = { [weak self] in
-            guard let self, !self.busy else { return }
+            guard let self, !self.busy, self.recordingShortcut == nil else { return }
             self.gesture.toggle()
         }
         panel.onCancel = { [weak self] in self?.cancelListening() }
@@ -147,7 +150,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         gesture.onPending = { [weak self] pending in
             guard let self, !self.sleeping else { return }
             if pending {
-                self.bindEscape(modifiers: self.shortcut.modifiers)
+                self.bindEscape(modifiers: self.shortcut.heldModifiers)
                 if !self.busy {
                     self.dismiss?.cancel()
                     self.dismiss = nil
@@ -203,6 +206,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        recorder.stop()
         key.close()
         toggleKey.close()
         escape.close()
@@ -223,41 +227,94 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
     }
 
     func allowHandsFree(_ enabled: Bool) {
-        guard !busy, enabled != handsFreeEnabled else { return }
+        guard !busy, recordingShortcut == nil, enabled != handsFreeEnabled else { return }
         if enabled {
-            guard toggleKey.bindHandsFree() else {
-                handsFreeError = "Another app is using Control + Option + Shift + Space."
-                return
-            }
-        } else { toggleKey.unbind() }
-        handsFreeError = nil
-        handsFreeEnabled = enabled
-        UserDefaults.standard.set(enabled, forKey: "handsFree")
+            chooseShortcut(handsFreeShortcut, for: .handsFree)
+        } else {
+            toggleKey.unbind()
+            handsFreeError = nil
+            handsFreeEnabled = false
+            UserDefaults.standard.set(false, forKey: "handsFree")
+        }
     }
 
-    func chooseShortcut(_ choice: Shortcut) {
-        guard !busy else { return }
-        needsFnPermission = false
-        if key.bind(choice) {
-            if shortcut != choice { gesture.reset() }
-            shortcut = choice
-            bound = true
-            shortcutError = nil
-            UserDefaults.standard.set(choice.rawValue, forKey: "shortcut")
-        } else if choice == .fn {
-            needsFnPermission = true
-            shortcutError = "Fn needs Input Monitoring access. Other shortcuts still work without it."
-        } else {
-            shortcutError = "Can’t register \(choice.label). Choose another shortcut."
+    func recordShortcut(_ target: ShortcutTarget) {
+        guard !busy, !sleeping, !voice.busy, !gesture.isRecording else { return }
+        cancelShortcutRecording()
+        gesture.reset()
+        unbindEscape()
+        // Carbon consumes registered shortcuts before local monitors see them.
+        key.unbind()
+        toggleKey.unbind()
+        recordingShortcut = target
+        recorder.start { [weak self] result in
+            guard let self else { return }
+            self.cancelShortcutRecording()
+            switch result {
+            case .captured(let choice):
+                self.chooseShortcut(choice, for: target, confirm: true)
+            case .invalid(let message):
+                if target == .dictation { self.shortcutError = message } else { self.handsFreeError = message }
+            case .listening, .cancel: break
+            }
+        }
+    }
+
+    func cancelShortcutRecording() {
+        guard recordingShortcut != nil else { return }
+        recorder.stop()
+        recordingShortcut = nil
+        if bound && !key.bind(shortcut) {
+            bound = false
+            shortcutError = "Can’t restore \(shortcut.label). Click to choose another shortcut."
+        }
+        if handsFreeEnabled && !toggleKey.bind(handsFreeShortcut) {
+            handsFreeEnabled = false
+            handsFreeError = "Can’t restore \(handsFreeShortcut.label). Choose another shortcut."
         }
         updateIcon()
     }
 
-    func retryFn() {
+    func chooseShortcut(_ choice: Shortcut, for target: ShortcutTarget, confirm: Bool = false) {
+        guard !busy, recordingShortcut == nil else { return }
+        let primary = target == .dictation
+        let other = primary ? (handsFreeEnabled ? handsFreeShortcut : nil) : shortcut
+        var error: String?
+        if permissionRequest?.target == target { permissionRequest = nil }
+        if let issue = choice.validationError {
+            error = issue
+        } else if let other, choice.conflicts(with: other) {
+            error = "This overlaps the other shortcut. Choose different keys."
+        } else if confirm && !ShortcutRecorder.confirm(choice) {
+            return
+        } else if (primary ? key : toggleKey).bind(choice) {
+            gesture.reset()
+            if primary {
+                shortcut = choice
+                bound = true
+                UserDefaults.standard.set(choice.rawValue, forKey: "shortcut")
+            } else {
+                handsFreeShortcut = choice
+                handsFreeEnabled = true
+                UserDefaults.standard.set(choice.rawValue, forKey: "handsFreeShortcut")
+                UserDefaults.standard.set(true, forKey: "handsFree")
+            }
+        } else if choice.isModifierOnly {
+            permissionRequest = (target, choice)
+            error = "\(choice.label) needs Input Monitoring access."
+        } else {
+            error = "Can’t register \(choice.label). Try different keys."
+        }
+        if primary { shortcutError = error } else { handsFreeError = error }
+        updateIcon()
+    }
+
+    func retryShortcut() {
+        guard let request = permissionRequest else { return }
         if !CGPreflightListenEventAccess() && !CGRequestListenEventAccess() {
             privacySettings("ListenEvent")
         } else {
-            chooseShortcut(.fn)
+            chooseShortcut(request.choice, for: request.target)
         }
     }
 
@@ -367,7 +424,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
             return
         }
         runningSample = speech is PasteSample
-        if handsFree { bindEscape(modifiers: HoldShortcut.handsFreeModifiers) }
+        if handsFree { bindEscape(modifiers: Shortcut.carbon(NSEvent.modifierFlags)) }
         let writing = runningSample ? nil : formatter
         let adapt = !runningSample && settings.cleanup != .verbatim
         let save = runningSample || Destination.secureInput ? nil : history.recorder()
@@ -540,7 +597,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
         preferences?.makeKeyAndOrderFront(nil)
     }
 
+    func windowDidResignKey(_ notification: Notification) {
+        cancelShortcutRecording()
+    }
+
     func windowWillClose(_ notification: Notification) {
+        cancelShortcutRecording()
         if selectedPage == .history { selectedPage = .dictation }
         voice.cancel()
         corrections.stop()
@@ -685,6 +747,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWi
 
     @objc private func suspend() {
         sleeping = true
+        cancelShortcutRecording()
         history.suspend()
         voice.cancel()
         corrections.stop()

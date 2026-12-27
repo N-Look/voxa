@@ -1,58 +1,11 @@
 import AppKit
 import Carbon.HIToolbox
 
-enum Shortcut: String, CaseIterable, Identifiable {
-    case controlShiftSpace, controlOptionSpace, controlShiftD, controlOptionD, fn, f5, f6, f13
-
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .controlShiftSpace: "⌃ ⇧ Space"
-        case .controlOptionSpace: "⌃ ⌥ Space"
-        case .controlShiftD: "⌃ ⇧ D"
-        case .controlOptionD: "⌃ ⌥ D"
-        case .fn: "Fn / Globe"
-        case .f5: "F5"
-        case .f6: "F6"
-        case .f13: "F13"
-        }
-    }
-    var hint: String {
-        switch self {
-        case .controlShiftSpace: "Control + Shift + Space"
-        case .controlOptionSpace: "Control + Option + Space"
-        case .controlShiftD: "Control + Shift + D"
-        case .controlOptionD: "Control + Option + D"
-        case .fn: "Set “Press 🌐 key to” to “Do Nothing” to avoid emoji."
-        case .f5, .f6: "Use fn too if your keyboard shows media controls."
-        case .f13: "For keyboards with a dedicated F13 key."
-        }
-    }
-    var key: Int {
-        switch self {
-        case .controlShiftSpace, .controlOptionSpace: kVK_Space
-        case .controlShiftD, .controlOptionD: kVK_ANSI_D
-        case .fn: kVK_Function
-        case .f5: kVK_F5
-        case .f6: kVK_F6
-        case .f13: kVK_F13
-        }
-    }
-    var modifiers: Int {
-        switch self {
-        case .controlShiftSpace, .controlShiftD: controlKey | shiftKey
-        case .controlOptionSpace, .controlOptionD: controlKey | optionKey
-        default: 0
-        }
-    }
-}
-
-/// Register a single Carbon chord, or observe the dedicated Fn modifier.
+/// Register a single Carbon chord, or observe a modifier-only shortcut.
 @MainActor
 final class HoldShortcut {
     private static let signature: OSType = 0x464C4F57 // FLOW
     private static var nextID: UInt32 = 0
-    static let handsFreeModifiers = controlKey | optionKey | shiftKey
     private var handler: EventHandlerRef?
     private var hotKey: EventHotKeyRef?
     private var function: FunctionKey?
@@ -88,8 +41,8 @@ final class HoldShortcut {
     func bind(_ shortcut: Shortcut) -> Bool {
         if shortcut == selected { return true }
         guard !held else { return false }
-        if shortcut == .fn {
-            let listener = FunctionKey()
+        if shortcut.isModifierOnly {
+            let listener = FunctionKey(shortcut: shortcut)
             listener.onChange = { [weak self] in self?.handle(down: $0) }
             listener.onLoss = { [weak self] in
                 guard let self else { return }
@@ -106,10 +59,6 @@ final class HoldShortcut {
         }
         selected = shortcut
         return true
-    }
-
-    func bindHandsFree() -> Bool {
-        register(kVK_Space, modifiers: Self.handsFreeModifiers)
     }
 
     func bindEscape(modifiers: Int) -> Bool {

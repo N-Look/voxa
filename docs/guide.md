@@ -10,10 +10,18 @@ Voxa chooses the field once when you finish. Leave the selection there until the
 
 With Accessibility off, you can still dictate into the practice field or copy from the menu. Voxa never presses Return.
 
+## Change a shortcut
+
+In **Dictation**, click the keys in the blue banner or beside **Keyboard shortcut**. Press and release your new combination to save it. **Escape** or a click elsewhere cancels. The arrow beside each shortcut lets you restore its default.
+
+Use one key with any combination of Control, Option, Shift and Command. You can also use a function key, Fn on its own, a left or right modifier, or several modifiers together. A modifier used alone can trigger dictation when you use it in other shortcuts. Voxa asks before taking over a typing key or assigning a modifier-only shortcut.
+
+Shortcuts work across apps. Escape cancels dictation and Command-V pastes, so Voxa reserves both. If macOS or another app already uses the combination, try another one.
+
 ## Hands-free and sound
 
 - **Hold** your shortcut until you hear the start sound or see the bars turn blue, then speak. Release to finish and paste. A quick single tap previews the grey bars without opening the microphone.
-- **Double-tap** your shortcut or **click the blank pill** above the Dock to start hands-free. Speak after the start sound. The microphone stays on through pauses. Tap the shortcut again or click **✓** to finish and paste once. **Extra hands-free shortcut** also lets you toggle this mode with Control + Option + Shift + Space.
+- **Double-tap** your shortcut or **click the blank pill** above the Dock to start hands-free. Speak after the start sound. The microphone stays on through pauses. Tap the shortcut again or click **✓** to finish and paste once. **Extra hands-free shortcut** defaults to Control + Option + Shift + Space. Click its keys to record a different shortcut and turn it on.
 - In hands-free mode, **×** on the left cancels the current dictation without pasting or adding it to History. **Escape** also cancels when available. The waveform menu offers **Cancel Dictation**, **Finish and Paste** and **Stop Listening**. **Stop Listening** keeps any available words for manual copy.
 - **Dictation → Sound effects** controls the start, finish and cancel sounds. The finish sound marks the end of microphone capture. Pasting can take another moment. **Idle indicator** hides or shows the blank pill between dictations. Both switches start on.
 
@@ -23,7 +31,7 @@ VoiceOver reports the recording state. The controls rise with the Dock and retur
 
 ## Using Fn / Globe
 
-Choose **Dictation → Keyboard shortcut → Fn / Globe**. Use **Enable Fn** if macOS requires Input Monitoring. macOS can also use this key for emoji, input switching or Apple Dictation. Click **Keyboard Settings** beside the shortcut, then set **Press 🌐 key to → Do Nothing**. Check the Dictation shortcut on the same page if Apple Dictation still starts on a double press. The app itself leaves system keyboard preferences alone. See [Apple’s Keyboard settings guide](https://support.apple.com/guide/mac-help/kbdm162/mac).
+Click the arrow next to **Keyboard shortcut** and choose **Use Fn / Globe**. Click **Enable** if macOS requires Input Monitoring. macOS can also use this key for emoji, input switching or Apple Dictation. Click **Keyboard Settings** beside the shortcut, then set **Press 🌐 key to → Do Nothing**. Check the Dictation shortcut on the same page if Apple Dictation still starts on a double press. The app itself leaves system keyboard preferences alone. See [Apple’s Keyboard settings guide](https://support.apple.com/guide/mac-help/kbdm162/mac).
 
 ## Practice and test paste
 
@@ -78,7 +86,7 @@ After a verified insertion, learning can check that insertion for up to 15 secon
 
 Voxa runs without a server, cloud account or API key. It stores preferences, microphone choice, the names and identifiers of apps you add for custom styles, dictionary, pending correction fingerprints and snippets locally. History and My Voice use separate authenticated, encrypted files under `~/Library/Application Support/local.flowclone.FlowLocal/`, excluded from backup. Dictation audio is buffered in memory during a take. The Parakeet encoder uses overlapping windows of up to 15 seconds. Long pauses settle the previous words while the microphone stays active. The app saves no recordings.
 
-Only the Fn option subscribes to modifier changes and, when already permitted, the Apple keyboard’s Globe usage. It checks Fn press and release without collecting typed characters. Switching to any other shortcut closes those listeners.
+While you set a shortcut, Voxa listens for key events in its settings window and saves the key code and modifiers. During normal use, macOS delivers registered shortcuts to Voxa. Modifier-only shortcuts listen for modifier changes without collecting typed characters. Only Fn also listens for the Apple keyboard’s Globe signal when already permitted.
 
 While the overlay is visible, it checks pointer proximity to the bottom edge and uses existing Accessibility access to read the Dock’s position and size. It never reads the names of Dock items or records pointer positions. Without that access, the overlay uses the visible work area and stays behind the Dock.
 

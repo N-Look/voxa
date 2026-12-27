@@ -34,7 +34,7 @@ If the build says your Swift tools version is too old, run `sudo xcode-select -s
 
 Now try it in any app. Double-tap the shortcut for hands-free, tap it again to finish, or press **Escape** to cancel. After setup, Voxa lives in the menu bar as a waveform icon.
 
-The demo uses the **fn** key. You can switch to it under **Dictation → Keyboard shortcut**, and the guide covers [the macOS setting it needs](docs/guide.md#using-fn--globe).
+To change the shortcut, click the keys in **Dictation** and press your preferred combination. Press **Escape** to cancel. The demo uses **Fn**, and the guide covers [the macOS setting it needs](docs/guide.md#using-fn--globe).
 
 ## Update
 

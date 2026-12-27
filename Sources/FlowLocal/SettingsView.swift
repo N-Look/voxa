@@ -155,25 +155,15 @@ struct SettingsView: View {
 
     private var home: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ShortcutBanner(shortcut: app.shortcut)
+            ShortcutBanner(shortcut: app.shortcut, recording: app.recordingShortcut == .dictation) {
+                app.recordShortcut(.dictation)
+            }
+            .disabled(app.busy || app.voice.busy)
+            .onDisappear { app.cancelShortcutRecording() }
             VStack(spacing: 0) {
-                SettingRow("Keyboard shortcut", detail: app.shortcutError ?? app.shortcut.hint) {
-                    if app.needsFnPermission {
-                        Button("Enable Fn", action: app.retryFn).disabled(app.busy)
-                    } else if app.shortcut == .fn,
-                              let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
-                        Button("Keyboard Settings") { NSWorkspace.shared.open(url) }
-                            .buttonStyle(.link).font(.callout)
-                    }
-                    Picker("Hold to talk", selection: Binding(get: { app.shortcut }, set: app.chooseShortcut)) {
-                        ForEach(Shortcut.allCases) { choice in Text(choice.label).tag(choice) }
-                    }.labelsHidden().frame(width: 136).disabled(app.busy)
-                }
+                ShortcutRow(app: app, target: .dictation)
                 Divider()
-                SettingRow("Extra hands-free shortcut", detail: app.handsFreeError ?? "Use ⌃ ⌥ ⇧ Space as a second way to start and stop.") {
-                    Toggle("Extra hands-free shortcut", isOn: Binding(get: { app.handsFreeEnabled }, set: app.allowHandsFree))
-                        .flowSwitch().disabled(app.busy)
-                }
+                ShortcutRow(app: app, target: .handsFree)
                 Divider()
                 HStack(spacing: 18) {
                     SettingRow("Sound effects") {
@@ -259,8 +249,69 @@ extension View {
     }
 }
 
+private struct ShortcutRow: View {
+    @ObservedObject var app: AppController
+    let target: ShortcutTarget
+    private var primary: Bool { target == .dictation }
+    private var shortcut: Shortcut { primary ? app.shortcut : app.handsFreeShortcut }
+    private var recording: Bool { app.recordingShortcut == target }
+    private var title: String { primary ? "Keyboard shortcut" : "Extra hands-free shortcut" }
+    private var issue: String? { primary ? app.shortcutError : app.handsFreeError }
+
+    private var detail: String {
+        if recording { return "Press and release your keys. Escape cancels." }
+        if let issue { return issue }
+        if shortcut == .fn { return "Set the Globe key to “Do Nothing” in macOS." }
+        if primary { return "Click the shortcut to change it." }
+        return app.handsFreeEnabled ? "Press once to start or stop." : "Click to set a shortcut and turn it on."
+    }
+
+    var body: some View {
+        SettingRow(title, detail: detail) {
+            if !recording && app.permissionRequest?.target == target {
+                Button("Enable", action: app.retryShortcut)
+            } else if !recording && shortcut == .fn,
+                      let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+                Button("Keyboard Settings") { NSWorkspace.shared.open(url) }
+                    .buttonStyle(.link).font(.callout)
+            }
+            HStack(spacing: 4) {
+                Button { app.recordShortcut(target) } label: {
+                    HStack(spacing: 8) {
+                        Text(recording ? "Press shortcut…" : shortcut.label)
+                            .fontWeight(.medium).lineLimit(1)
+                        Image(systemName: recording ? "keyboard" : "pencil").font(.caption)
+                    }
+                    .frame(minWidth: 105)
+                }
+                .foregroundStyle(recording ? Color.flowAccent : Color.primary)
+                .accessibilityLabel("Change " + title)
+                .accessibilityValue(recording ? "Press shortcut" : shortcut.label)
+                .help("Click and press your new shortcut. Escape cancels.")
+                Menu {
+                    Button("Use Default (\(target.defaultShortcut.label))") {
+                        app.chooseShortcut(target.defaultShortcut, for: target)
+                    }
+                    Button("Use Fn / Globe") { app.chooseShortcut(.fn, for: target) }
+                } label: {
+                    Image(systemName: "chevron.down")
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel(title + " options")
+            }
+            if !primary {
+                Toggle(title, isOn: Binding(get: { app.handsFreeEnabled }, set: app.allowHandsFree))
+                    .flowSwitch()
+            }
+        }
+        .disabled(app.busy || app.voice.busy)
+    }
+}
+
 private struct ShortcutBanner: View {
     let shortcut: Shortcut
+    let recording: Bool
+    let record: () -> Void
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -286,14 +337,21 @@ private struct ShortcutBanner: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 8) {
                 Text("Hold to speak or double-tap for hands-free").font(.system(size: 15, weight: .medium))
-                HStack(spacing: 6) {
-                    ForEach(shortcut == .fn ? [shortcut.label] : shortcut.label.components(separatedBy: " "), id: \.self) { part in
-                        Text(part).font(.system(size: 18, weight: .medium))
-                            .padding(.horizontal, 11).frame(minWidth: 36, minHeight: 34)
-                            .background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 7))
-                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.27)))
+                Button(action: record) {
+                    HStack(spacing: 6) {
+                        ForEach(recording ? ["Press shortcut…"] : shortcut.parts, id: \.self) { part in
+                            Text(part).font(.system(size: 18, weight: .medium))
+                                .padding(.horizontal, 11).frame(minWidth: 36, minHeight: 34)
+                                .background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 7))
+                                .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.27)))
+                        }
                     }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Change dictation shortcut")
+                .accessibilityValue(recording ? "Press shortcut" : shortcut.label)
+                .help("Click to change your shortcut")
                 Text("Click where you want the text before you finish.\nRelease, tap again or click ✓ to paste. Esc or × cancels.").font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.78))
             }

@@ -3,10 +3,21 @@ import Carbon.HIToolbox
 import IOKit.hid
 import IOKit.hidsystem
 
-/// Fn is a modifier, so it has no Carbon hotkey press/release pair. Subscribe
-/// only while Fn is selected. Neither input source requests typed characters.
+/// Modifier-only shortcuts have no Carbon press/release pair. Neither
+/// input source requests typed characters.
 @MainActor
 final class FunctionKey {
+    private let shortcut: Shortcut
+
+    init(shortcut: Shortcut = .fn) { self.shortcut = shortcut }
+
+    private func state(type: CGEventType, event: CGEvent) -> Bool? {
+        let code = event.getIntegerValueField(.keyboardEventKeycode)
+        if shortcut == .fn { return Self.fnState(type: type, code: code, flags: event.flags) }
+        guard type == .flagsChanged else { return nil }
+        return shortcut.modifierState(code: Int(code), flags: .init(rawValue: UInt(event.flags.rawValue)))
+    }
+
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var keyboard: IOHIDManager?
@@ -31,8 +42,7 @@ final class FunctionKey {
                             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                                 listener.interrupt()
                                 if let tap = listener.tap { CGEvent.tapEnable(tap: tap, enable: true) }
-                            } else if let down = FunctionKey.fnState(type: type, code: event.getIntegerValueField(.keyboardEventKeycode),
-                                                          flags: event.flags) {
+                            } else if let down = listener.state(type: type, event: event) {
                                 listener.enqueue(down)
                             }
                         }
@@ -44,7 +54,7 @@ final class FunctionKey {
         source = loopSource
         CFRunLoopAddSource(CFRunLoopGetMain(), loopSource, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
-        watchPhysicalKeyIfAllowed()
+        if shortcut == .fn { watchPhysicalKeyIfAllowed() }
         return true
     }
 
