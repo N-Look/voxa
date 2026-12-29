@@ -114,8 +114,22 @@ final class AudioFeed: Sendable {
 /// sequential AsyncIterator, including the final drain of the sample-rate filter.
 private final class Resampler: @unchecked Sendable {
     private let converter: AVAudioConverter?
+    private let mono: AVAudioFormat?
 
-    init(from source: AVAudioFormat, to target: AVAudioFormat) throws {
+    init(from input: AVAudioFormat, to target: AVAudioFormat) throws {
+        // During a call macOS can expose the built-in mic as three or more
+        // discrete channels. AVAudioConverter reports success for those but
+        // outputs silence, so mix them to mono before converting.
+        var source = input
+        if input.channelCount > 2 {
+            guard let mixed = AVAudioFormat(standardFormatWithSampleRate: input.sampleRate, channels: 1) else {
+                throw SpeechFailure.audio
+            }
+            mono = mixed
+            source = mixed
+        } else {
+            mono = nil
+        }
         if source == target {
             converter = nil
         } else {
@@ -125,7 +139,23 @@ private final class Resampler: @unchecked Sendable {
         }
     }
 
-    func convert(_ input: AnalyzerInput?) throws -> AnalyzerInput? {
+    private func mix(_ buffer: AVAudioPCMBuffer, to format: AVAudioFormat) throws -> AnalyzerInput {
+        guard let channels = buffer.floatChannelData,
+              let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
+              let mixed = output.floatChannelData?[0] else { throw SpeechFailure.audio }
+        output.frameLength = buffer.frameLength
+        let frames = vDSP_Length(buffer.frameLength)
+        var scale = 1 / Float(buffer.format.channelCount)
+        vDSP_vclr(mixed, 1, frames)
+        for channel in 0..<Int(buffer.format.channelCount) {
+            vDSP_vsma(channels[channel], vDSP_Stride(buffer.stride), &scale, mixed, 1, mixed, 1, frames)
+        }
+        return AnalyzerInput(buffer: output)
+    }
+
+    func convert(_ packet: AnalyzerInput?) throws -> AnalyzerInput? {
+        var input = packet
+        if let packet, let mono { input = try mix(packet.buffer, to: mono) }
         guard let converter else { return input }
         let ratio = converter.outputFormat.sampleRate / converter.inputFormat.sampleRate
         let capacity = AVAudioFrameCount(ceil(Double(input?.buffer.frameLength ?? 0) * ratio)) + 512
