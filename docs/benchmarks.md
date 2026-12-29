@@ -6,6 +6,8 @@ AirPods Pro were the Mac’s default input and output. Selecting the MacBook Pro
 
 An offline test recreated the stale recording format in both directions. The practice editor test switched from 48 kHz to 24 kHz between two synthetic dictations and verified the preview and inserted text. With IP networking blocked, 138 optimized tests passed and two optional public dataset benchmarks were skipped. Core ML logged its existing shape diagnostic. Both model manifests and the app signature verified.
 
+While a call was open, macOS presented the built-in microphone as three channels. The audio converter turned that format into silence, so the level meter moved but nothing was transcribed. Those channels are now mixed to mono first. A synthetic test covers three, four and nine channels with any one of them live. Dictation was also confirmed working during a live call.
+
 ## Voxa 0.5.4
 
 Pasting was tested by running Voxa’s capture and insertion code against separate test windows, each brought to the front in turn. In 0.5.3, Chrome and a clean VS Code profile were refused with “No focused text field.” WebKit accepted the direct write but no text appeared. With 0.5.4, both dictations reached the page or file in all three, one at a time and with up to three queued. A native text view also took both, and the clipboard was unchanged after the runs. A Chrome password field was refused. A WebKit window with no Paste command left the text for manual copy.

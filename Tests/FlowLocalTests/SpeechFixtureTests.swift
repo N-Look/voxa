@@ -170,6 +170,49 @@ final class SpeechFixtureTests: XCTestCase {
         XCTAssertEqual(words.filter(anchors.contains), anchors, "Missing, duplicated or reordered phrases")
     }
 
+    /// During a call the built-in mic can expose its raw array as three or
+    /// more discrete channels, which AVAudioConverter turns into silence.
+    @MainActor
+    func testCallMicrophoneChannelsAreMixedInsteadOfSilenced() async throws {
+        for (rate, channels) in [(44_100.0, 3), (48_000.0, 4), (16_000.0, 9)] {
+            let layout = try XCTUnwrap(AVAudioChannelLayout(
+                layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | UInt32(channels)))
+            let source = AVAudioFormat(standardFormatWithSampleRate: rate, channelLayout: layout)
+            let float = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+            let integer = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
+                                                      channels: 1, interleaved: false))
+            for target in [float, integer] {
+                // Any one channel may be the only live one.
+                for live in 0..<channels {
+                    let feed = AudioFeed()
+                    let tap = feed.tap()
+                    let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 1024))
+                    buffer.frameLength = 1024
+                    let data = try XCTUnwrap(buffer.floatChannelData)
+                    for _ in 0..<10 {
+                        for channel in 0..<channels {
+                            for frame in 0..<1024 { data[channel][frame] = channel == live ? 0.5 : 0 }
+                        }
+                        tap(buffer, AVAudioTime(sampleTime: 0, atRate: rate))
+                    }
+                    feed.finish()
+                    var samples: [Float] = []
+                    for try await packet in try feed.inputs(from: source, to: target, level: { _ in }) {
+                        let output = packet.buffer
+                        XCTAssertEqual(output.format, target)
+                        for frame in 0..<Int(output.frameLength) {
+                            if let floats = output.floatChannelData { samples.append(floats[0][frame]) }
+                            else if let ints = output.int16ChannelData { samples.append(Float(ints[0][frame]) / 32_768) }
+                        }
+                    }
+                    XCTAssertEqual(Double(samples.count), 10_240 * 16_000 / rate, accuracy: 2)
+                    guard !samples.isEmpty else { return XCTFail("No audio from \(channels) channels") }
+                    XCTAssertEqual(samples[samples.count / 2], 0.5 / Float(channels), accuracy: 0.01)
+                }
+            }
+        }
+    }
+
     @MainActor
     func testTapOwnsSamplesAndConvertsWithoutDroppingTheTail() async throws {
         for (rate, channels) in [(48_000.0, 2), (44_100.0, 1), (24_000.0, 1), (16_000.0, 1), (8_000.0, 1)] {

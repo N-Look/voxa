@@ -229,7 +229,12 @@ final class LocalSpeech {
             guard SFSpeechRecognizer.authorizationStatus() == .authorized,
                   let local = SFSpeechRecognizer(locale: Self.english),
                   local.supportsOnDeviceRecognition else { throw SpeechFailure.unavailable }
-            let inputs = try feed.inputs(from: source, to: source, level: meter)
+            // Mono also keeps a call's multichannel mic format from the recognizer.
+            guard let target = source.channelCount > 2
+                ? AVAudioFormat(standardFormatWithSampleRate: source.sampleRate, channels: 1) : source else {
+                throw SpeechFailure.audio
+            }
+            let inputs = try feed.inputs(from: source, to: target, level: meter)
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.requiresOnDeviceRecognition = true
             request.shouldReportPartialResults = true
