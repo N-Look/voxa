@@ -5,6 +5,41 @@ import XCTest
 
 final class SpeechFixtureTests: XCTestCase {
     @MainActor
+    func testMicrophoneTapFollowsSelectedInputInsteadOfPreviousDevice() async throws {
+        let airPods = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1))
+        let builtIn = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        for (previous, selected) in [(airPods, builtIn), (builtIn, airPods)] {
+            // Reproduce setDeviceID leaving the output bus at the previous
+            // device's rate, entirely in manual mode with no live microphone.
+            let engine = AVAudioEngine()
+            try engine.enableManualRenderingMode(.offline, format: previous, maximumFrameCount: 1024)
+            let input = engine.inputNode
+            XCTAssertTrue(input.setManualRenderingInputPCMFormat(selected) { _ in nil })
+            input.installTap(onBus: 0, bufferSize: 1024, format: previous) { _, _ in }
+            input.removeTap(onBus: 0)
+            XCTAssertEqual(input.inputFormat(forBus: 0), selected)
+            XCTAssertEqual(input.outputFormat(forBus: 0), previous)
+
+            let feed = AudioFeed()
+            let tap = try MicrophoneCapture.Tap(on: input, feed: feed, prime: true)
+            defer { input.removeTap(onBus: 0) }
+            XCTAssertEqual(tap.format, selected)
+            XCTAssertEqual(input.outputFormat(forBus: 0), selected)
+            try engine.start()
+            XCTAssertTrue(tap.isActive(in: engine))
+            engine.stop()
+            XCTAssertFalse(tap.isActive(in: engine))
+
+            feed.finish()
+            var frames = 0
+            for try await packet in try feed.inputs(from: selected, to: selected, level: { _ in }) {
+                frames += Int(packet.buffer.frameLength)
+            }
+            XCTAssertEqual(frames, Int(selected.sampleRate * 0.35))
+        }
+    }
+
+    @MainActor
     func testSilentPreparationDoesNotCountAsMicrophoneAudio() async throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
         let feed = AudioFeed()
@@ -137,7 +172,7 @@ final class SpeechFixtureTests: XCTestCase {
 
     @MainActor
     func testTapOwnsSamplesAndConvertsWithoutDroppingTheTail() async throws {
-        for (rate, channels) in [(48_000.0, 2), (44_100.0, 1), (16_000.0, 1), (8_000.0, 1)] {
+        for (rate, channels) in [(48_000.0, 2), (44_100.0, 1), (24_000.0, 1), (16_000.0, 1), (8_000.0, 1)] {
             let source = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate,
                                                     channels: AVAudioChannelCount(channels)))
             let target = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,

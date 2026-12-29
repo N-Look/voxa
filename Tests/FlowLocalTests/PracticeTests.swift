@@ -66,12 +66,12 @@ final class PracticeTests: XCTestCase {
         defer { key.close() }
         key.onRelease = { holds.release() }
 
-        func dictate(_ phrase: String) async throws {
+        func dictate(_ phrase: String, sampleRate: Int) async throws {
             let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
             defer { try? FileManager.default.removeItem(at: file) }
             let synth = Process()
             synth.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-            synth.arguments = ["-o", file.path, "--data-format=LEI16@48000", "-v", "Samantha", phrase]
+            synth.arguments = ["-o", file.path, "--data-format=LEI16@\(sampleRate)", "-v", "Samantha", phrase]
             try synth.run()
             synth.waitUntilExit()
             XCTAssertEqual(synth.terminationStatus, 0)
@@ -118,13 +118,14 @@ final class PracticeTests: XCTestCase {
             XCTAssertEqual(history.entries.count, initialCount + 1)
         }
 
-        try await dictate("Please move the review to Tuesday.")
+        // Switch from a MacBook mic rate to an AirPods mic rate between holds.
+        try await dictate("Please move the review to Tuesday.", sampleRate: 48_000)
         let wrong = (editor.string as NSString).range(of: "Tuesday", options: .caseInsensitive)
         guard wrong.location != NSNotFound else { return XCTFail("Expected Tuesday on the first hold") }
         editor.setSelectedRange(NSRange(location: wrong.location, length: editor.string.utf16.count - wrong.location))
         editor.deleteBackward(nil)
         let afterEdit = editor.string
-        try await dictate("Thursday at three.")
+        try await dictate("Thursday at three.", sampleRate: 24_000)
         let normalized = RecognitionBenchmark.words(editor.string).map { $0 == "3" ? "three" : $0 }
         XCTAssertEqual(normalized, RecognitionBenchmark.words("Please move the review to Thursday at three."))
         editor.undoManager?.undo()

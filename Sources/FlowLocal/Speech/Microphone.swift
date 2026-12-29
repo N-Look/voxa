@@ -59,6 +59,31 @@ final class MicrophoneCapture {
     private var mic: AVAudioEngine?
     private var observer: NSObjectProtocol?
 
+    struct Tap {
+        private let deviceID: AudioDeviceID
+        let format: AVAudioFormat
+
+        init(on input: AVAudioInputNode, feed: AudioFeed, prime: Bool) throws {
+            deviceID = input.auAudioUnit.deviceID
+            // After setDeviceID the output bus can still describe the system
+            // default (e.g. 24 kHz AirPods for a 48 kHz MacBook mic). A nil tap
+            // format would inherit that stale rate and fail to start with -10868.
+            format = input.inputFormat(forBus: 0)
+            guard format.channelCount > 0, format.sampleRate > 0 else { throw SpeechFailure.microphone }
+            if prime { feed.primeAppleSpeech(format) }
+            input.installTap(onBus: 0, bufferSize: 1024, format: format, block: feed.tap())
+        }
+
+        // Selecting a mic can post a delayed configuration change even
+        // while the requested device is delivering valid audio.
+        func isActive(in engine: AVAudioEngine) -> Bool {
+            guard engine.isRunning else { return false }
+            let input = engine.inputNode
+            return input.auAudioUnit.deviceID == deviceID
+                && input.inputFormat(forBus: 0) == format && input.outputFormat(forBus: 0) == format
+        }
+    }
+
     func start(uid: String, feed: AudioFeed, prime: Bool = false,
                onRouteChange: @escaping @MainActor () -> Void) throws -> AVAudioFormat {
         guard mic == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
@@ -67,28 +92,31 @@ final class MicrophoneCapture {
         let audio = AVAudioEngine()
         let input = audio.inputNode
         try Microphone.select(uid, input: input)
-        let hardware = input.inputFormat(forBus: 0)
-        guard hardware.channelCount > 0, hardware.sampleRate > 0 else { throw SpeechFailure.microphone }
-        let format = input.outputFormat(forBus: 0)
-        guard format.channelCount > 0, format.sampleRate > 0 else { throw SpeechFailure.microphone }
+        let tap = try Tap(on: input, feed: feed, prime: prime)
         mic = audio
-        if prime { feed.primeAppleSpeech(format) }
-        input.installTap(onBus: 0, bufferSize: 1024, format: nil, block: feed.tap())
-        let identifier = ObjectIdentifier(audio)
+        // The engine can use an aggregate device for System default. Its
+        // device ID alone doesn't identify the physical microphone.
+        let defaultUID = uid.isEmpty ? AVCaptureDevice.default(for: .audio)?.uniqueID : nil
+        let checkRoute: @MainActor @Sendable () -> Void = { [weak self, weak audio] in
+            guard let audio, self?.mic === audio else { return }
+            if tap.isActive(in: audio) {
+                if !uid.isEmpty { return }
+                if let defaultUID, AVCaptureDevice.default(for: .audio)?.uniqueID == defaultUID { return }
+            }
+            onRouteChange()
+        }
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: audio, queue: nil
-        ) { [weak self] _ in
-            Task { @MainActor in
-                guard let mic = self?.mic, ObjectIdentifier(mic) == identifier else { return }
-                onRouteChange()
-            }
+        ) { _ in
+            Task { @MainActor in checkRoute() }
         }
         do {
             audio.prepare()
             try audio.start()
-            return format
+            return tap.format
         } catch {
             stop()
+            if (error as NSError).code == kAudioUnitErr_FormatNotSupported { throw SpeechFailure.audio }
             throw error
         }
     }

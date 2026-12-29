@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import SwiftUI
 
 struct AudioPage: View {
@@ -9,12 +10,22 @@ struct AudioPage: View {
         !app.microphoneUID.isEmpty && !devices.contains { $0.id == app.microphoneUID }
     }
 
+    private var microphoneDetail: String {
+        if inputMissing { return "Reconnect this input or choose another." }
+        let mic = app.microphoneUID.isEmpty ? AVCaptureDevice.default(for: .audio)
+                                           : AVCaptureDevice(uniqueID: app.microphoneUID)
+        if let type = mic?.transportType,
+           type == kAudioDeviceTransportTypeBluetooth || type == kAudioDeviceTransportTypeBluetoothLE {
+            return "Bluetooth mics can take a moment to start. For less delay, try a built-in or wired mic."
+        }
+        return "Applies only to Voxa."
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(spacing: 0) {
-                    SettingRow("Microphone", detail: inputMissing ? "Reconnect this input or choose another." :
-                                "Applies only to Voxa.") {
+                    SettingRow("Microphone", detail: microphoneDetail) {
                         Picker("Microphone", selection: $app.microphoneUID) {
                             Text("System default").tag("")
                             if inputMissing { Text("Disconnected").tag(app.microphoneUID) }

@@ -1,5 +1,11 @@
 # Speech and reliability checks
 
+## Voxa 0.6.1
+
+AirPods Pro were the Mac’s default input and output. Selecting the MacBook Pro microphone in Voxa produced 48 kHz audio. Selecting either AirPods Pro or **System default** produced 24 kHz audio. All three checks produced 16 kHz mono buffers after conversion without a false interruption. The hardware checks inspected formats and counted buffers. No live audio was saved or transcribed.
+
+An offline test recreated the stale recording format in both directions. The practice editor test switched from 48 kHz to 24 kHz between two synthetic dictations and verified the preview and inserted text. With IP networking blocked, 138 optimized tests passed and two optional public dataset benchmarks were skipped. Core ML logged its existing shape diagnostic. Both model manifests and the app signature verified.
+
 ## Voxa 0.5.4
 
 Pasting was tested by running Voxa’s capture and insertion code against separate test windows, each brought to the front in turn. In 0.5.3, Chrome and a clean VS Code profile were refused with “No focused text field.” WebKit accepted the direct write but no text appeared. With 0.5.4, both dictations reached the page or file in all three, one at a time and with up to three queued. A native text view also took both, and the clipboard was unchanged after the runs. A Chrome password field was refused. A WebKit window with no Paste command left the text for manual copy.
