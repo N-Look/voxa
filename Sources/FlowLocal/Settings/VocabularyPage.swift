@@ -27,7 +27,7 @@ struct VocabularyPage: View {
             }
             if words {
                 VStack(spacing: 0) {
-                    SettingRow("Learn from corrections", detail: "Fix a spelling twice to save it. For 15 seconds, Flow checks only the text it just inserted in supported fields.") {
+                    SettingRow("Learn from corrections", detail: "Fix a spelling twice to save it. For 15 seconds, Voxa checks only the text it just inserted in supported fields.") {
                         Toggle("Learn from corrections", isOn: $app.settings.learnsCorrections).flowSwitch()
                     }
                     Divider()

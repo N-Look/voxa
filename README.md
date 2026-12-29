@@ -2,7 +2,7 @@
 
 Dictation for your Mac that stays on your Mac. Hold a key, talk and let go. The cleaned-up text appears at your cursor.
 
-![Voxa demo: a spoken sentence is cleaned up and pasted into an email reply, then a spoken list is pasted into a note](docs/demo.webp)
+![Voxa demo: spoken words are cleaned up and pasted into an email reply, a VS Code comment and a numbered list in a note](docs/demo.webp)
 
 - **Private.** Speech is recognized on your Mac, with no account, server or API key. Recordings are never saved.
 - **Cleans up what you say.** It drops the “um”s and follows corrections, so “Tuesday at three, actually no, Thursday” becomes “Thursday at 3”.
